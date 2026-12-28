@@ -1,0 +1,33 @@
+# Local credentials and runtime configuration
+.env
+.env.*
+!.env.example
+.secrets/
+*.pem
+*.key
+*.p12
+
+# Local databases, uploads and logs
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*.sqlite-*
+*.sqlite3-*
+uploads/
+*.log
+
+# Python and JavaScript
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+*.egg-info/
+build/
+artifacts/
+runtime/
+node_modules/
+dist/
+.DS_Store

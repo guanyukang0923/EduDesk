@@ -1,0 +1,32 @@
+[project]
+name = "edudesk"
+version = "0.1.0"
+description = "面向在线教学客服的知识库问答助手"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.169,<1",
+    "httpx2>=2.12,<3",
+    "numpy>=2,<3",
+    "openai>=3.76,<4",
+    "pydantic>=2.10,<3",
+    "pydantic-settings>=2.7,<3",
+    "uvicorn>=0.34,<1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9,<10", "ruff>=0.17,<1"]
+
+[tool.setuptools.packages.find]
+include = ["backend", "backend.app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
