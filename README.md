@@ -2,7 +2,7 @@
 
 为虚构的在线教学产品「云课台」设计的客服内部工具。目标是让客服查规则和操作步骤、核对原文、复制回复。有依据才答，缺少依据时明确说“不知道”。不接入真实账号、订单或权限系统。
 
-**当前进度 · 第三阶段**　已实现知识构建、单轮问答、原文定位、可复制回复和 SQLite 追踪。普通文档无需事实表。生成模型只选择原文，知识不足时明确答“不知道”。主动补查、独立模型审核和前端工作台尚未启用。参见[单轮问答与实测](docs/phase-3.md)、[索引维护](docs/phase-2.md)和[模型验证](docs/phase-1.md)。
+**当前进度 · 第三阶段**　已实现知识构建、单轮问答、逐项原文引用、可复制回复和 SQLite 追踪。默认 A1 在一次生成中判断意图、选择证据并起草逐项回复。后端核对证据和改写，必要时退回原文。保留 A0 抽取基线和配对盲评工具。主动补查、独立模型审核和前端工作台尚未启用。参见 [A1 方案与实测](docs/phase-3-a1.md)、[A0 基线](docs/phase-3.md)、[索引维护](docs/phase-2.md)和[模型验证](docs/phase-1.md)。
 
 ## 本地运行
 
@@ -57,7 +57,7 @@ curl --request POST http://127.0.0.1:8000/api/v1/ask \
   --data '{"question":"专业版支持分组讨论吗？每个小组最多可以安排几名学生？"}'
 ```
 
-查看 `parts` 各项结论和 `sources` 中同编号的原文，复制回复用 `copy_text`。本地 `runtime/traces.sqlite3` 按 `request_id` 查排名、耗时与用量。错误回复不可复制。详见[接口、诊断与验证样例](docs/phase-3.md)。
+按 `parts[].claims[].refs` 核对 `sources` 中同编号的原文，复制给客户只用 `copy_text`。个案可以附自查指引，仍然属于未知。本地 `runtime/traces.sqlite3` 按 `request_id` 查排名、耗时与用量。错误回复不可复制。详见[接口、诊断与验证样例](docs/phase-3.md)。
 
 ## 测试与模型验证
 
@@ -79,7 +79,13 @@ curl --request POST http://127.0.0.1:8000/api/v1/ask \
 .venv/bin/python -m backend.check_models --live all
 ```
 
-单轮问答实测命令为 `.venv/bin/python -m backend.check_qa --live`。它经本地 FastAPI TestClient 顺序发送十道固定模拟题，向量与生成均使用真实服务，遇到 HTTP 错误立即停止。运行前请确认已有知识包、额度及预算。日常 pytest 不触发这些请求。
+A0 单轮问答实测命令为 `.venv/bin/python -m backend.check_qa --live`。它经本地 FastAPI TestClient 顺序发送十道固定模拟题，向量与生成均使用真实服务，遇到 HTTP 错误立即停止。运行前请确认已有知识包、额度及预算。日常 pytest 不触发这些请求。
+
+使用以下命令离线复算两版实测的运行指标。仓库附带[空白盲评表](evals/phase-3/ratings.csv)，评分口径和重新联调方法见 [A1 评测说明](docs/phase-3-a1.md)。未收齐评分时直接可复制率留空。
+
+```bash
+.venv/bin/python -m backend.copy_eval report evals/phase-3/answers.jsonl
+```
 
 ## 代码与设计
 
