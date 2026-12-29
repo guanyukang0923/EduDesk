@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 
 class Contract(BaseModel):
@@ -13,7 +13,7 @@ class Ask(Contract):
     question: str = Field(min_length=1, max_length=1000, strict=True)
 
 
-type Variant = Literal["A0", "A1", "A2", "A3"]
+type Variant = Literal["A0", "A1", "A2", "A3", "A4"]
 type Ref = Annotated[str, Field(pattern=r"^E[1-9]\d{0,3}$")]
 type Kind = Literal["direct", "steps", "combine", "unknown", "conflict", "account", "clarify"]
 type Gap = Literal[
@@ -100,6 +100,40 @@ class SearchPlan(Contract):
     choices: list[SearchDraft] = Field(min_length=1, max_length=32)
 
 
+class Capacity(Contract):
+    """模型只提议原文位置。上限、操作数和结果由后端独立读取与计算。"""
+
+    ref: Ref
+    rule: str = Field(min_length=1, max_length=150, repr=False)
+    current: str = Field(min_length=1, max_length=32, repr=False)
+    increase: str = Field(min_length=1, max_length=32, repr=False)
+
+
+class ReasonedDraft(SearchDraft):
+    # 非肯定结论可以省略空数组。肯定结论仍由 Draft.enforce_shape 强制要求有引用。
+    claims: list[DraftClaim] = Field(default_factory=list, max_length=16)
+    subject: str | None = Field(default=None, min_length=1, max_length=80, repr=False)
+    depends_on: list[Annotated[int, Field(ge=1, le=32, strict=True)]] = Field(
+        default_factory=list, max_length=8
+    )
+    conditions: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
+        default_factory=list, max_length=6, repr=False
+    )
+    calculation: Capacity | None = Field(default=None, repr=False)
+
+    @field_validator("target", mode="before")
+    @classmethod
+    def match_json_key(cls, value):
+        # 输入 targets 的 JSON 对象键必为字符串。只兼容原样返回的规范正整数键。
+        if isinstance(value, str) and value in {str(i) for i in range(1, 33)}:
+            return int(value)
+        return value
+
+
+class ReasonedPlan(Contract):
+    choices: list[ReasonedDraft] = Field(min_length=1, max_length=32)
+
+
 class Claim(Contract):
     text: str
     refs: list[Ref] = Field(min_length=1)
@@ -137,6 +171,9 @@ type EditIssue = Literal[
     "missing_protected_sentence",
     "qualification",
     "number_changed",
+    "quantity_scope",
+    "invalid_calculation",
+    "condition_mismatch",
     "unsupported_wording",
 ]
 

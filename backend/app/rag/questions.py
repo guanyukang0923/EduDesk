@@ -116,3 +116,9 @@ def scoped_question(targets: dict[int, str], target: int) -> str:
         if sep and not _INTERROGATIVE.search(context):
             return context + sep + current
     return current
+
+
+def split_context(question: str) -> dict:
+    """保留所有原话，显式区分前文中的多件事和最后询问的对象。"""
+    pieces = [s for s in re.split(r"(?<=[，,；;。！？?])", question) if s.strip()]
+    return {"context": pieces[:-1], "ask": pieces[-1]}

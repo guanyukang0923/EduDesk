@@ -24,6 +24,8 @@ class Decision:
     fallback: str | None = None
     issues: tuple[FallbackDetail, ...] = ()
     notice: str = field(default="", repr=False)
+    # 仅记录操作数是模型定位还是本地识别。问句、数值和原文不写入服务 Trace。
+    calculation: str | None = None
 
 
 class SemanticReviewer(Protocol):

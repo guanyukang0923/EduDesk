@@ -67,7 +67,7 @@ async def answer(
                 i: scoped_question(targets if variant != "A0" else search, i) for i in choices
             }
             start = perf_counter()
-            if variant in {"A2", "A3"}:
+            if variant in {"A2", "A3", "A4"}:
                 resolved, book = await resolve(
                     snapshot,
                     client,
@@ -105,6 +105,7 @@ async def answer(
                         "claims": [{"refs": c.refs, "mode": c.mode} for c in d.claims],
                         "gap": d.gap,
                         "refs": [r.id for r in d.rows],
+                        **({"calculation": d.calculation} if d.calculation else {}),
                     }
                     for d in decisions.values()
                 ],

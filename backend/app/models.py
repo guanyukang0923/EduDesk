@@ -35,6 +35,14 @@ def _invalid_generation(error: ValidationError) -> ModelError:
         "lookup",
         "anchors",
         "terms",
+        "calculation",
+        "rule",
+        "ref",
+        "subject",
+        "current",
+        "increase",
+        "conditions",
+        "depends_on",
     }
     path = [key for key in issue["loc"] if key in known]
     result = ModelError("invalid_generation")

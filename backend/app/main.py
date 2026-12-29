@@ -100,4 +100,13 @@ def create_app(
 
 
 # 默认保留 A1 对照。仅服务启动者可选择实验版本，客户端不能指定。
-app = create_app(variant="A2" if os.environ.get("EDUDESK_VARIANT") == "A2" else "A1")
+def configured_variant() -> Variant:
+    requested = os.environ.get("EDUDESK_VARIANT")
+    if requested == "A2":
+        return "A2"
+    if requested == "A4" and os.environ.get("EDUDESK_PUBLIC") != "1":
+        return "A4"
+    return "A1"
+
+
+app = create_app(variant=configured_variant())

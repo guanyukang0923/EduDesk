@@ -326,3 +326,74 @@ def _diagnose(
             return PolicyDiagnosis(result)
         selected.extend(result)
     return _answer(selected, sections, available, grant, later=later)
+
+
+def linked_permission(
+    snapshot: Snapshot,
+    origins: set[Line],
+    question: str,
+    context: str,
+    available: set[Line],
+    *,
+    gate: str = "",
+    guide_doc: str = "",
+) -> PolicyDiagnosis | None:
+    """沿上游已核验的授予规则查角色权限。待回读坐标能规划缺口，不能发布答案。"""
+    if not origins:
+        return None
+    sections = {s.section_id: s for s in snapshot.sections}
+    grants = [
+        f
+        for f in snapshot.facts
+        if f.relation in _GRANTS
+        and f.object == "课节身份"
+        and f.condition == "课程转交生效"
+        and (f.section_id, sections[f.section_id].source_lines[f.body_line - 1]) in origins
+    ]
+    if len(grants) != 1:
+        return None
+    # 去掉 scoped_question 复制的逗号前情境，再核对当前子问自身的主语和时点。
+    prefix, comma, _ = context.replace(",", "，").partition("，")
+    q = question.removeprefix(prefix + comma) if comma else question
+    q = q.replace("老师", "教师")
+    rights = [f for f in snapshot.facts if f.object == "课节回放"]
+    actions = _actions(q)
+    # 没有入口证据时必须有明确的权限问题，不能拿角色规则回答纯操作问题。
+    if not gate and not (actions and re.search(r"能|可以|可否|权限|有权|是否|凭", q)):
+        return None
+    grant = grants[0]
+    # 模型声明只能收紧发布条件。接续上一身份需有明确指代，或同一句省略
+    # 主语的操作问句。独立的新问题即使引用同一个入口也不继承授予。
+    same_role = re.match(r"^(?:只|仅|光)?(?:凭|靠|以)?(?:该|这[个种]?|此|上述)身份", q)
+    method = context.endswith(("，", ",")) and re.match(
+        r"^(?:那|请问|我)?(?:从哪|在哪|哪里|哪儿|如何|怎么|怎样|点哪)", q
+    )
+    if (
+        not (same_role or (gate and method))
+        or _OTHER_LESSON.search(q)
+        or isinstance(_timing(q, False, actions), PolicyDecision)
+        or _NOT_STARTED.search(q)
+        or any(f.subject in q and f.subject != grant.value for f in rights)
+        or not any(w in q + context for w in ("回放", "录播"))
+    ):
+        return PolicyDiagnosis(_MISSING)
+    if gate:
+        # 前提由操作原文限定。只在同一份操作手册中消歧，不用“播放”推断下载。
+        matches = {
+            f.relation
+            for f in rights
+            if f.relation.endswith(gate) and sections[f.section_id].doc_id == guide_doc
+        }
+        if len(matches) != 1:
+            return PolicyDiagnosis(_MISSING)
+        expected = actions or (_actions(context) if method else [])
+        if expected and set(expected) != matches:
+            return PolicyDiagnosis(PolicyDecision("scope_mismatch"))
+        actions = sorted(matches)
+    selected = [grant]
+    for action in actions:
+        result = _permission(rights, grant.value, action, grant, q, later=False)
+        if isinstance(result, PolicyDecision):
+            return PolicyDiagnosis(result)
+        selected.extend(result)
+    return _answer(selected, sections, available, grant, later=False)

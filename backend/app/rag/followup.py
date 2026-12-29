@@ -6,9 +6,11 @@ from time import perf_counter
 
 from ..knowledge.store import Snapshot
 from ..models import ModelClient, ModelError
-from ..schemas import Choice, Diagnostics, Draft
+from ..schemas import Choice, Diagnostics, Draft, ReasonedDraft, Variant
 from ..traces import Trace
+from .a4 import validate_proposal
 from .budget import Budget, count_embedding
+from .dependencies import check_dependencies
 from .evidence import Book
 from .gaps import GapRequest, RetrievalPlan, diagnose, plan_supplement
 from .generation import select
@@ -25,7 +27,7 @@ def _checked(
     choices: dict[int, Choice | Draft],
     as_of: date,
     *,
-    natural: bool,
+    variant: Variant,
 ) -> tuple[dict[int, Decision], list[GapRequest]]:
     results, gaps = {}, []
     for i, choice in choices.items():
@@ -38,8 +40,10 @@ def _checked(
             choice,
             multiple=len(scopes) > 1,
             as_of=as_of,
-            natural=natural,
+            natural=variant in {"A3", "A4"},
         )
+        if variant == "A4":
+            item = validate_proposal(scopes[i], book, choice, item)
         results[i] = item
         if gap:
             gaps.append(gap)
@@ -84,6 +88,7 @@ async def _reselect(
     views: dict[int, tuple[Book, set[str]]],
     final: dict[int, Decision],
     links: dict[int, RoleLink],
+    declared: dict[int, set[int]],
     *,
     as_of: date,
     budget: Budget,
@@ -113,8 +118,10 @@ async def _reselect(
             proposal,
             multiple=False,
             as_of=as_of,
-            natural=stats.variant == "A3",
+            natural=stats.variant in {"A3", "A4"},
         )
+        if stats.variant == "A4":
+            verified = validate_proposal(scopes[i], merged, proposal, verified)
         # 不能拿另一个子问的增量，或只拿首轮已判不足的旧证据，升级为可回答。
         if verified.reason == "ok" and (
             not refs.intersection(added)
@@ -123,6 +130,9 @@ async def _reselect(
         ):
             continue
         final[i] = verified
+        if isinstance(proposal, ReasonedDraft):
+            # 末轮可以增加依赖，不能通过省略它们来绕开首轮已声明的前提。
+            declared.setdefault(i, set()).update(proposal.depends_on)
 
 
 async def resolve(
@@ -139,8 +149,17 @@ async def resolve(
     trace: Trace,
 ) -> tuple[dict[int, Decision], Book]:
     before = perf_counter()
-    natural = stats.variant == "A3"
-    initial, gaps = _checked(snapshot, book, scopes, choices, as_of, natural=natural)
+    declared = {
+        i: set(proposal.depends_on)
+        for i, proposal in choices.items()
+        if isinstance(proposal, ReasonedDraft)
+    }
+    initial, gaps = _checked(snapshot, book, scopes, choices, as_of, variant=stats.variant)
+    dependencies_met = True
+    if stats.variant == "A4":
+        dependencies_met = check_dependencies(
+            snapshot, book, scopes, declared, initial, gaps, as_of=as_of, trace=trace
+        )
     plan = plan_supplement(snapshot, book, gaps, pool=pool, scopes=scopes, as_of=as_of)
     trace.stage(
         "diagnosis",
@@ -159,7 +178,9 @@ async def resolve(
     )
     if not plan.targets:
         stats.supplement_stop = (
-            "not_needed" if all(d.reason == "ok" for d in initial.values()) else "no_actionable_gap"
+            "not_needed"
+            if dependencies_met and all(d.reason == "ok" for d in initial.values())
+            else "no_actionable_gap"
         )
         return initial, book
 
@@ -195,7 +216,7 @@ async def resolve(
 
         merged = extra.book
         # 重查所有原有判断，避免新增的冲突或限制被首轮已通过的答案跳过。
-        final, _ = _checked(snapshot, merged, scopes, choices, as_of, natural=natural)
+        final, _ = _checked(snapshot, merged, scopes, choices, as_of, variant=stats.variant)
         views = _views(extra, gaps, plan, choices, needs_model)
         if views:
             trace.stage(
@@ -209,14 +230,20 @@ async def resolve(
                 views,
                 final,
                 {g.target: g.link for g in gaps if g.link},
+                declared,
                 as_of=as_of,
                 budget=budget,
                 stats=stats,
                 trace=trace,
             )
+        complete = True
+        if stats.variant == "A4":
+            complete = check_dependencies(
+                snapshot, merged, scopes, declared, final, [], as_of=as_of, trace=trace, final=True
+            )
         stats.supplement_stop = (
             "resolved"
-            if all(final[i].reason == "ok" for i in plan.targets)
+            if complete and all(final[i].reason == "ok" for i in plan.targets)
             else "still_insufficient"
         )
         return final, merged

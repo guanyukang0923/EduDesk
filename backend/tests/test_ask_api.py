@@ -322,3 +322,50 @@ def test_a2_failed_supplement_clears_copy_and_records_usage(service, monkeypatch
     assert data["diagnostics"]["supplement_stop"] == "error"
     assert data["diagnostics"]["generation_calls"] == 1
     assert ORIGINAL not in str(stages(client, data))
+
+
+def test_a4_http_keeps_conditions_and_draft_out_of_service_storage(service, caplog):
+    from backend.app.schemas import ReasonedDraft, ReasonedPlan
+
+    client, model = service
+    client.app.state.variant = "A4"
+    # 即使模型声称已经获得权限，也只能在当前手册中找到有条件的操作路径。
+    choice = ReasonedDraft(
+        target=1,
+        kind="direct",
+        subject=PRIVATE,
+        conditions=[PRIVATE],
+        gap="none",
+        claims=[{"text": "已为您开通。", "refs": ["E1"]}],
+    )
+    model.generate_json.return_value = ModelResult(ReasonedPlan(choices=[choice]), 4, 30, 20)
+    response = client.post(URL, json={"question": PRIVATE + "，" + QUESTION})
+    reply = response.json()
+    assert response.status_code == 200 and reply["diagnostics"]["variant"] == "A4"
+    assert reply["copy_text"] == ORIGINAL
+    trace = stages(client, reply)
+    assert trace["dependencies"]["items"][0]["reason"] == "conditional_only"
+    for value in (PRIVATE, choice.claims[0].text):
+        assert value not in response.text + str(trace) + caplog.text
+
+
+@pytest.mark.parametrize(
+    ("question", "kind", "gap"),
+    [
+        ("回放能保存多久？", "direct", "none"),
+        ("帮我查一下我的账号实际有没有播放权限？", "account", "none"),
+        ("有没提供没提过的能力？", "unknown", "rule"),
+    ],
+)
+def test_a4_http_no_unsubstantiated_answer(service, question, kind, gap):
+    from backend.app.schemas import ReasonedDraft, ReasonedPlan
+
+    client, model = service
+    client.app.state.variant = "A4"
+    claims = [{"text": "可保留十天。", "refs": ["E1"]}] if kind == "direct" else []
+    choice = ReasonedDraft(target=1, kind=kind, gap=gap, claims=claims)
+    model.generate_json.return_value = ModelResult(ReasonedPlan(choices=[choice]), 4, 30, 20)
+    response = client.post(URL, json={"question": question})
+    data = response.json()
+    assert response.status_code == 200 and data["status"] == "unknown"
+    assert not data["sources"] and "十天" not in data["copy_text"]
