@@ -24,7 +24,7 @@ def combine(*numbers):
 
 
 def expand(row: dict, arm: str) -> dict:
-    base = row["A2" if arm == "A2" else "A3"]
+    base = row["A3" if arm in ("selective", "full") else arm]
     info = base["diagnostics"]
     extra = row[arm] if arm in ("selective", "full") else {}
     result = extra.get("changed", base)
