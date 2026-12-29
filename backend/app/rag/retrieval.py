@@ -1,4 +1,4 @@
-"""单轮混合检索。分数只决定候选顺序，不能证明原文支持答案。"""
+"""混合检索。分数只决定候选顺序，不能证明原文支持答案。"""
 
 import re
 from collections import defaultdict
@@ -30,8 +30,9 @@ class SearchResult:
     diagnostics: dict
 
 
-def _exclusions(snapshot: Snapshot, question: str, as_of: date) -> dict[str, str]:
+def excluded_sections(snapshot: Snapshot, question: str, as_of: date) -> dict[str, str]:
     """按章节记录剔除原因。没说平台、同时问多个平台时保留所有可用分支。"""
+    question = normalize("NFKC", question)
     wanted = platforms(question)
     # “不是 Mac 用户”不能推断为使用 Windows。否定范围不清时也保留各平台。
     if re.search(r"不是|非(?!常)|不(?:使)?用|排除|除了|以外", question):
@@ -69,13 +70,17 @@ def rank_candidates(
     rrf_k: int = 60,
     budget: int = 1500,
     as_of: date | None = None,
+    scope: str | None = None,
 ) -> tuple[tuple[Hit, ...], dict]:
     """只做本地计算。离线评测可复用同一个查询向量，或只走 BM25。"""
     if mode not in ("hybrid", "bm25", "vector") or min(lane_limit, top_k, budget) <= 0 or rrf_k < 0:
         raise ValueError("无效的检索参数")
     query = normalize("NFKC", question).strip()
     day = as_of or datetime.now(timezone(timedelta(hours=8))).date()
-    excluded = _exclusions(snapshot, query, day)
+    excluded = excluded_sections(snapshot, query, day)
+    if scope:
+        # 改写只改变召回词，不能抹掉用户原有的平台限制。
+        excluded.update(excluded_sections(snapshot, scope, day))
     eligible = {
         c.chunk_id: i for i, c in enumerate(snapshot.chunks) if c.section_id not in excluded
     }
@@ -130,6 +135,23 @@ def rank_candidates(
     }
 
 
+async def embed_queries(
+    snapshot: Snapshot, client: ModelClient, queries: list[str]
+) -> ModelResult[NDArray[np.float32]]:
+    """两轮共用配置与形状检查，短查询批量发送。"""
+    manifest = snapshot.manifest
+    if (
+        client.settings.embedding_model != manifest.embedding_model
+        or client.settings.embedding_dimensions != manifest.dimensions
+        or manifest.vector_revision != VECTOR_REVISION
+    ):
+        raise KnowledgeError("查询向量配置与知识版本不符，未发送")
+    embedding = await client.embed(queries)
+    if embedding.data.shape != (len(queries), manifest.dimensions):
+        raise ModelError("embedding_shape_mismatch")
+    return embedding
+
+
 async def retrieve(
     snapshot: Snapshot,
     question: str,
@@ -142,19 +164,10 @@ async def retrieve(
     as_of: date | None = None,
 ) -> SearchResult:
     """只向量化一次，保留模型返回的耗时与实际用量。异常交由流程层处理。"""
-    manifest = snapshot.manifest
-    if (
-        client.settings.embedding_model != manifest.embedding_model
-        or client.settings.embedding_dimensions != manifest.dimensions
-        or manifest.vector_revision != VECTOR_REVISION
-    ):
-        raise KnowledgeError("查询向量配置与知识版本不符，未发送")
     query = normalize("NFKC", question).strip()
     if not query or min(lane_limit, top_k, budget) <= 0 or rrf_k < 0:
         raise ValueError("问题为空或检索参数无效")
-    embedding = await client.embed([query])
-    if embedding.data.shape != (1, manifest.dimensions):
-        raise ModelError("embedding_shape_mismatch")
+    embedding = await embed_queries(snapshot, client, [query])
     hits, diagnostics = rank_candidates(
         snapshot,
         query,

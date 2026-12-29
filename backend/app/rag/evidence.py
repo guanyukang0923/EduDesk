@@ -28,6 +28,7 @@ class Book:
     rows: dict[str, Evidence]
     # 当操作步骤依赖同一任务的前提和注意事项时，随答案一起保留。
     required: dict[str, tuple[str, ...]]
+    kb_version: str | None = None
 
     def prompt_rows(self) -> list[dict]:
         groups = {}
@@ -75,28 +76,38 @@ def _body(section: Section):
         yield line, raw, text
 
 
-def make_book(snapshot: Snapshot, hits: tuple[Hit, ...]) -> Book:
+def make_book(snapshot: Snapshot, hits: tuple[Hit, ...], *, base: Book | None = None) -> Book:
+    """按完整章节追加，保留第一轮编号、共享条件及旧证据集合。"""
     sections = {s.section_id: s for s in snapshot.sections}
-    rows = {}
-    indexed = {}
-    required = {}
+    rows = base.rows.copy() if base else {}
+    required = base.required.copy() if base else {}
+    indexed: dict[str, list[str]] = {}
+    if base and base.kb_version not in (None, snapshot.manifest.kb_version):
+        raise ValueError("两轮知识版本不一致")
+    for key, row in rows.items():
+        sid = row.section.section_id
+        if sections.get(sid) != row.section:
+            raise ValueError("首轮原文定位不一致")
+        indexed.setdefault(sid, []).append(key)
+    next_id = max((int(key[1:]) for key in rows), default=0) + 1
     for hit in hits:
         if not hit.context.complete:
             continue
         focus, *shared = hit.context.parts
         for part in hit.context.parts:
             sid = part.section_id
-            if sid in indexed:
-                continue
             section = sections[sid]
             # complete 表示整节回读成功。不能凭一个行号把截断或错版的正文变成证据。
             if part.source_lines != section.source_lines or part.text != "\n".join(section.lines):
                 raise ValueError("原文定位不一致")
+            if sid in indexed:
+                continue
             indexed[sid] = []
             for number, raw, text in _body(section):
-                key = f"E{len(rows) + 1}"
+                key = f"E{next_id}"
+                next_id += 1
                 rows[key] = Evidence(key, section, number, raw, text)
                 indexed[sid].append(key)
         for key in indexed[focus.section_id]:
             required[key] = tuple(k for p in shared for k in indexed[p.section_id])
-    return Book(rows, required)
+    return Book(rows, required, snapshot.manifest.kb_version)
