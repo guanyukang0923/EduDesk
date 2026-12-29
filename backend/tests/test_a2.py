@@ -203,7 +203,7 @@ async def test_other_targets_added_evidence_cannot_answer_audio(kb, monkeypatch,
 
     hits = [hit(kb, "AV", 29)]
     merged = make_book(kb, (*hits, hit(kb, "RP", 23)))
-    result = SupplementResult(merged, ModelResult(None, 1, 2), {}, ("E2", "E3"))
+    result = SupplementResult(merged, ModelResult(None, 1, 2), {}, ("E3", "E4"))
     monkeypatch.setattr("backend.app.rag.followup.supplement", AsyncMock(return_value=result))
     call, stats, _ = run(
         monkeypatch,
@@ -212,7 +212,7 @@ async def test_other_targets_added_evidence_cannot_answer_audio(kb, monkeypatch,
         AUDIO + "协作教师能下载已结束课节的回放吗？",
         hits,
         [draft(hint=HINT), draft(target=2)],
-        second=_last("E2"),
+        second=_last("E3"),
     )
     reply = await call
     assert reply.status == "partial" and reply.parts[0].status == "unknown"
@@ -246,3 +246,80 @@ async def test_two_short_query_cap_and_no_secret_in_schema_error(kb):
         SearchPlan.model_validate({"choices": [], "敏感字段": "敏感内容"})
     diagnostic = _invalid_generation(error.value)
     assert "敏感" not in diagnostic.schema_issue and str(diagnostic) == "invalid_generation"
+
+
+@pytest.mark.parametrize(
+    "refs,expected",
+    [
+        (("E1", "E3", "E4"), "answered"),
+        (("E3", "E4"), "unknown"),
+        (("E1", "E2"), "unknown"),
+    ],
+)
+async def test_unannotated_grant_needs_role_and_action(
+    kb, monkeypatch, mock_embedder, refs, expected
+):
+    from backend.app.rag.supplement import SupplementResult
+
+    kb = replace(kb, facts=[])
+    first = hit(kb, "TR", 23)
+    merged = make_book(kb, (first, hit(kb, "RP", 23)))
+    result = SupplementResult(
+        merged, ModelResult(None, 1, 2), {}, ("E3", "E4"), {"协作教师 下载": ("RP-03",)}
+    )
+    monkeypatch.setattr("backend.app.rag.followup.supplement", AsyncMock(return_value=result))
+    last = ModelResult(DraftPlan(choices=[draft("combine", refs)]), 104, 402, 40)
+    call, stats, _ = run(
+        monkeypatch,
+        kb,
+        mock_embedder,
+        "课程转交后，仅凭转交能否下载历史回放？",
+        [first],
+        [draft("direct", ["E1"])],
+        second=last,
+    )
+    reply = await call
+    assert stats.generation_calls == stats.retrieval_rounds == 2
+    assert reply.status == expected
+    if expected == "answered":
+        assert "有效" in reply.copy_text and "协作教师" in reply.copy_text
+    else:
+        assert not reply.sources and "不知道" in reply.copy_text
+
+
+async def test_unrelated_industry_role_grant_is_not_action_evidence(kb):
+    from backend.app.rag.relations import role_link
+
+    book = make_book(kb, (hit(kb, "TR", 23),))
+    row = replace(book.rows["E1"], text="转让后仅授予项目审阅员身份。")
+    link = role_link(kb, "团队接手项目后能否发布新版报告？", (row,))
+    assert link and link.role == "项目审阅员" and link.action == "发布"
+    assert not link.covered((row, replace(row, id="E2", text="管理员可以发布新版报告。")))
+    assert link.covered((row, replace(row, id="E3", text="项目审阅员不能发布报告。")))
+
+
+@pytest.mark.parametrize("platform,line", [("Mac", 37), ("Windows", 33)])
+async def test_platform_can_follow_unique_child_without_model_hint(
+    kb, mock_embedder, monkeypatch, platform, line
+):
+    kb = replace(kb, facts=[])
+    call, stats, trace = run(
+        monkeypatch,
+        kb,
+        mock_embedder,
+        f"{platform} 麦克风权限怎么打开？",
+        [hit(kb, "AV", 29)],
+        [draft()],
+        second=_last("E3"),
+    )
+    reply = await call
+    assert reply.status == "answered" and line in {s.line for s in reply.sources}
+    assert len(mock_embedder.calls) == 0 and stats.generation_calls == 2
+    assert "platform" in str(trace._stages)
+
+
+async def test_multiple_possible_platform_topics_require_more_context(kb):
+    book = make_book(kb, (hit(kb, "AV", 29), hit(kb, "AV", 47)))
+    question = "Mac 上怎么在麦克风和扬声器之间选择？"
+    _, gap = diagnose(kb, book, question, draft(), multiple=False, as_of=DAY)
+    assert gap is None

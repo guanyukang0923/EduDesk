@@ -13,6 +13,7 @@ from .evidence import Book
 from .gaps import GapRequest, RetrievalPlan, diagnose, plan_supplement
 from .generation import select
 from .questions import redact
+from .relations import RoleLink
 from .supplement import SupplementResult, supplement
 from .validation import Decision
 
@@ -74,6 +75,7 @@ async def _reselect(
     scopes: dict[int, str],
     views: dict[int, tuple[Book, set[str]]],
     final: dict[int, Decision],
+    links: dict[int, RoleLink],
     *,
     as_of: date,
     budget: Budget,
@@ -99,7 +101,9 @@ async def _reselect(
         verified, _ = diagnose(snapshot, merged, scopes[i], proposal, multiple=False, as_of=as_of)
         # 不能拿另一个子问的增量，或只拿首轮已判不足的旧证据，升级为可回答。
         if verified.reason == "ok" and (
-            not refs.intersection(added) or any(row.id not in view.rows for row in verified.rows)
+            not refs.intersection(added)
+            or any(row.id not in view.rows for row in verified.rows)
+            or (i in links and not links[i].covered(verified.rows))
         ):
             continue
         final[i] = verified
@@ -187,6 +191,7 @@ async def resolve(
                 scopes,
                 views,
                 final,
+                {g.target: g.link for g in gaps if g.link},
                 as_of=as_of,
                 budget=budget,
                 stats=stats,

@@ -294,3 +294,31 @@ def test_a1_topic_never_becomes_an_assertion_or_trace_content(service):
     assert data["status"] == "unknown" and "不知道" in data["copy_text"]
     assert PRIVATE not in response.text + str(stages(client, data))
     assert not data["sources"]
+
+
+@pytest.mark.parametrize(
+    "error,status",
+    [(TimeoutError(), 504), (ModelError("timeout"), 504), (ModelError("budget_exhausted"), 503)],
+)
+def test_a2_failed_supplement_clears_copy_and_records_usage(service, monkeypatch, error, status):
+    from backend.app.schemas import SearchDraft, SearchPlan
+
+    client, model = service
+    client.app.state.variant = "A2"
+    # 线索来自模拟手册，故障发生在第二轮，不得回显原文或误记为知识不足。
+    pick = SearchDraft(
+        target=1,
+        kind="unknown",
+        claims=[],
+        gap="rule",
+        lookup={"anchors": ["E1"], "terms": ["回放", "客户端"]},
+    )
+    model.generate_json.return_value = ModelResult(SearchPlan(choices=[pick]), 45, 101, 17)
+    monkeypatch.setattr("backend.app.rag.followup.supplement", AsyncMock(side_effect=error))
+    response = client.post(URL, json={"question": "回放还有其他入口吗？"})
+    data = response.json()
+    assert response.status_code == status and data["status"] == "error"
+    assert not data["copy_text"] and not data["sources"]
+    assert data["diagnostics"]["supplement_stop"] == "error"
+    assert data["diagnostics"]["generation_calls"] == 1
+    assert ORIGINAL not in str(stages(client, data))

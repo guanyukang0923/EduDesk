@@ -12,6 +12,7 @@ from .drafting import assess
 from .evidence import Book, Location
 from .policies import PolicyDiagnosis, diagnose_policy
 from .questions import clearly_personal
+from .relations import RoleLink, role_link
 from .retrieval import excluded_sections
 from .supplement import MAX_QUERIES, candidate_locations
 from .validation import Decision
@@ -24,6 +25,7 @@ class GapRequest:
     locations: tuple[Location, ...] = ()
     query: str = field(default="", repr=False)
     anchors: tuple[str, ...] = ()
+    link: RoleLink | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,42 @@ def _terms(
     return (" ".join(normalized), refs) if 2 <= len(normalized) <= 6 else ("", ())
 
 
+def _platform_child(
+    snapshot: Snapshot, question: str, book: Book, target: int, excluded: dict[str, str]
+) -> GapRequest | None:
+    """明确平台的操作问法可沿手册层级补查唯一的对应分支。标题仅用于导航。"""
+    wanted = platforms(question)
+    if len(wanted) != 1 or not re.search(r"如何|怎么|怎样|在哪|哪里|步骤", question):
+        return None
+    words = {
+        w
+        for w in tokenize(question, snapshot.manifest.terms)
+        if len(w) > 1 and w not in _GENERIC and not platforms(w)
+    }
+    parents = {}
+    for row in book.rows.values():
+        if any(w in row.text.casefold() for w in words):
+            parents.setdefault((row.section.doc_id, row.section.heading_path), []).append(row.id)
+    present = {r.section.section_id for r in book.rows.values()}
+    options = [
+        s
+        for s in snapshot.sections
+        if (s.doc_id, s.heading_path[:-1]) in parents
+        and s.source_lines
+        and platforms(s.heading_path[-1]) == wanted
+        and s.section_id not in excluded
+    ]
+    if len(options) != 1 or options[0].section_id in present:
+        return None
+    child = options[0]
+    return GapRequest(
+        target,
+        "platform",
+        locations=((child.section_id, child.source_lines[0]),),
+        anchors=tuple(parents[child.doc_id, child.heading_path[:-1]]),
+    )
+
+
 def diagnose(
     snapshot: Snapshot, book: Book, question: str, draft: Draft, *, multiple: bool, as_of: date
 ) -> tuple[Decision, GapRequest | None]:
@@ -124,6 +162,25 @@ def diagnose(
         return decision, None
 
     decision = assess(snapshot, allowed, question, draft, policy_checked=True)
+    if decision.reason == "ok":
+        link = role_link(snapshot, question, decision.rows)
+        if link and not link.covered(decision.rows):
+            incomplete = Decision(draft.target, "incomplete_chain", gap="rule")
+            # 身份与所问动作必须分别来自所引原文及问题。动作须在本版词项中存在。
+            if (
+                _UNSAFE.search(link.action)
+                or _UNSAFE.search(link.role)
+                or not any(link.action in chunk.tokens for chunk in snapshot.chunks)
+                or any(link.role in r.text and link.action in r.text for r in rows.values())
+            ):
+                return incomplete, None
+            return incomplete, GapRequest(
+                draft.target,
+                "relation",
+                query=f"{link.role} {link.action}",
+                anchors=(link.anchor,),
+                link=link,
+            )
     if decision.reason not in {
         "missing_evidence",
         "missing_value",
@@ -134,6 +191,8 @@ def diagnose(
         return decision, None
     query, anchors = _terms(snapshot, question, allowed, draft, multiple)
     if not query:
+        if draft.kind == "unknown" and not getattr(draft, "lookup", None):
+            return decision, _platform_child(snapshot, question, allowed, draft.target, excluded)
         return decision, None
     return decision, GapRequest(
         draft.target, "model" if anchors else "uncovered", query=query, anchors=anchors
@@ -160,7 +219,9 @@ def plan_supplement(
         if local:
             local_by_target[gap.target] = local
             locations.extend(local)
-            strategies.append("facts" if gap.locations else "pool")
+            strategies.append(
+                ("facts" if gap.source == "policy" else "platform") if gap.locations else "pool"
+            )
         elif gap.query and (gap.query in queries or len(queries) < MAX_QUERIES):
             queries.append(gap.query)
             strategies.append("hybrid")
