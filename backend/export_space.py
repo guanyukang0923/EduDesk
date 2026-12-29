@@ -18,7 +18,7 @@ DIST = Path("frontend/dist")
 KB = Path("artifacts/knowledge")
 DEV_PACKAGES = {"iniconfig", "packaging", "pluggy", "pygments", "pytest", "ruff"}
 SECRET = re.compile(
-    rb"sk-[a-zA-Z0-9_-]{20,}|(?:ghp_|github_pat_)[a-zA-Z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    rb"(?:sk|ms)-[a-zA-Z0-9_-]{20,}|(?:ghp_|github_pat_)[a-zA-Z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
 )
 
 

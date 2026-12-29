@@ -6,6 +6,7 @@ ENV PYTHONUNBUFFERED=1 \
     OPENBLAS_NUM_THREADS=1 \
     EDUDESK_VARIANT=A2 \
     EDUDESK_PUBLIC=1 \
+    EDUDESK_RUNTIME_DIR=/mnt/workspace/edudesk \
     HOME=/app/runtime
 
 WORKDIR /app

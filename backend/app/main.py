@@ -2,6 +2,7 @@
 
 import logging
 import os
+import sqlite3
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -55,6 +56,8 @@ def create_app(
                 or snapshot.manifest.pipeline != PIPELINE
             ):
                 raise KnowledgeError("索引版本与服务不匹配，请重建")
+            if app.state.quota:
+                app.state.quota.initialize()
             app.state.client = client_factory(settings)
             app.state.snapshot = snapshot
         except ConfigurationError as exc:
@@ -62,6 +65,8 @@ def create_app(
             app.state.settings = None
         except KnowledgeError:
             logger.warning("知识库未就绪，请检查发布包、模型配置与版本")
+        except (OSError, sqlite3.Error):
+            logger.warning("运行目录不可写，请检查持久卷与 SQLite 权限")
         try:
             yield
         finally:

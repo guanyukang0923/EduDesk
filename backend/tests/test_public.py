@@ -99,6 +99,7 @@ def test_upstream_error_still_consumes_quota(demo, monkeypatch, caplog):
 def test_storage_failure_never_bypasses_quota(demo, tmp_path, caplog):
     (tmp_path / "runtime").write_text(PRIVATE)
     with demo() as client:
+        assert client.get("/readyz").status_code == 503
         response = client.post(URL, json={"question": PRIVATE})
         assert response.status_code == 503 and PRIVATE not in response.text + caplog.text
         assert client.app.state.limits.active == 0
