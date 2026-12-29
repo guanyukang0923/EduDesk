@@ -2,7 +2,19 @@
 
 为虚构的在线教学产品「云课台」设计的客服内部工具。目标是让客服查规则和操作步骤、核对原文、复制回复。有依据才答，缺少依据时明确说“不知道”。不接入真实账号、订单或权限系统。
 
-**当前进度 · 第三阶段**　已实现知识构建、单轮问答、逐项原文引用、可复制回复和 SQLite 追踪。默认 A1 在一次生成中判断意图、选择证据并起草逐项回复。后端核对证据和改写，必要时退回原文。保留 A0 抽取基线和配对盲评工具。主动补查、独立模型审核和前端工作台尚未启用。参见 [P0 优化与独立验证](docs/phase-3-p0.md)、[第二轮对照与回退分析](docs/phase-3-round-2.md)、[A1 方案与实测](docs/phase-3-a1.md)、[A0 基线](docs/phase-3.md)、[索引维护](docs/phase-2.md)和[模型验证](docs/phase-1.md)。
+**当前进度 · 第四、五阶段**　客服工作台已接入 FastAPI，支持逐句查看原文、纯文本复制、修改问题、最近提问与诊断详情。A2 支持一次受控补查，可与 A1 单轮方案独立运行。参见 [A2 与客服工作台实测](docs/phase-4-5.md)、[P0 优化与独立验证](docs/phase-3-p0.md)、[第二轮对照与回退分析](docs/phase-3-round-2.md)、[A1 方案与实测](docs/phase-3-a1.md)、[A0 基线](docs/phase-3.md)、[索引维护](docs/phase-2.md)和[模型验证](docs/phase-1.md)。
+
+## 已配置环境快速体验
+
+本机安装 Python 3.12 与 Node.js 24。已有虚拟环境、模型配置及有效知识包时，在项目根目录执行以下命令。前端首次安装需要访问 npm。已有依赖和构建产物时只需最后一行。
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
+EDUDESK_VARIANT=A2 .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+打开 [EduDesk 工作台](http://127.0.0.1:8000/)，点击示例会直接调用模型。只使用模拟问题。服务启动前请先构建前端，FastAPI 仅挂载 `frontend/dist`。省略命令中的 `EDUDESK_VARIANT=A2` 运行默认 A1。版本开关从进程环境读取。需要热更新时，保持后端运行并另开终端执行 `npm --prefix frontend run dev`，访问 [开发服务](http://127.0.0.1:5173/)。
 
 ## 本地运行
 
@@ -47,7 +59,7 @@ Git 不跟踪本地生成的 `artifacts/knowledge/`。已有知识包时可直�
 
 打开 [存活检查](http://127.0.0.1:8000/healthz) 或 [就绪检查](http://127.0.0.1:8000/readyz)。服务启动与探针不会调用模型。配置或知识包缺失、损坏、模型与索引不匹配时，`/healthz` 返回 200，`/readyz` 返回 503。就绪后两者均返回 200。修改配置或切换快照后重启服务。就绪检查无法判断远端权限或余额。
 
-## 调用单轮问答
+## 调用问答接口
 
 服务就绪后打开 [API 文档](http://127.0.0.1:8000/docs)，或在另一终端执行下面的命令。知识问题会发送给已配置的百炼模型，可能产生费用。演示仅使用模拟问题，不要输入真实客户信息。
 
@@ -67,6 +79,8 @@ curl --request POST http://127.0.0.1:8000/api/v1/ask \
 .venv/bin/python -m pytest -q
 .venv/bin/python -m ruff check backend
 .venv/bin/python -m ruff format --check backend
+npm --prefix frontend test
+npm --prefix frontend run build
 ```
 
 加载同版五篇手册后可执行 `.venv/bin/python -m backend.compare_chunks`，离线对比切分及父子片段展开。额外指定 `--live-vectors` 才会向量化五道固定模拟题。
