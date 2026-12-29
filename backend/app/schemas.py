@@ -60,6 +60,7 @@ class Draft(Contract):
     kind: Kind
     claims: list[DraftClaim] = Field(max_length=16)
     gap: Gap
+    topic: str | None = Field(default=None, repr=False)
     guide_refs: list[Ref] = Field(default_factory=list, max_length=2)
 
     def selection(self) -> Choice:
@@ -86,6 +87,7 @@ class Claim(Contract):
     text: str
     refs: list[Ref] = Field(min_length=1)
     mode: Literal["draft", "original", "policy", "guide"]
+    shared_targets: list[int] = Field(default_factory=list)
 
 
 class Source(Contract):
@@ -107,9 +109,28 @@ class Part(Contract):
     claims: list[Claim] = Field(default_factory=list)
 
 
+type EditIssue = Literal[
+    "multi_reference",
+    "multiline",
+    "label_changed",
+    "sentence_mismatch",
+    "sentence_order",
+    "missing_protected_sentence",
+    "qualification",
+]
+
+
+class FallbackDetail(Contract):
+    target: int
+    ref: Ref
+    reason: EditIssue
+    protected: bool
+
+
 class Diagnostics(Contract):
     variant: Variant = "A0"
     fallback_count: int = 0
+    fallbacks: list[FallbackDetail] = Field(default_factory=list)
     elapsed_ms: int = 0
     retrieval_rounds: int = 0
     embedding_calls: int = 0

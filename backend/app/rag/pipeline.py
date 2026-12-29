@@ -16,7 +16,7 @@ from .response import render
 from .retrieval import retrieve
 from .validation import Decision, SemanticReviewer, validate
 
-PROMPTS = {"A0": "answer_v1", "A1": "answer_v2_1"}
+PROMPTS = {"A0": "answer_v1", "A1": "answer_v2_4"}
 INSTRUCTIONS = {
     key: (Path(__file__).parents[1] / "prompts" / f"{version}.md").read_text("utf-8")
     for key, version in PROMPTS.items()
@@ -103,6 +103,7 @@ async def answer(
                 else:
                     decisions[choice.target] = validate(snapshot, book, scoped, choice)
             stats.fallback_count = sum(d.fallback is not None for d in decisions.values())
+            stats.fallbacks = [issue for d in decisions.values() for issue in d.issues]
             if decisions.keys() != targets.keys():
                 raise ModelError("incomplete_targets")
             trace.stage(
@@ -114,6 +115,7 @@ async def answer(
                         "reason": d.reason,
                         "policy": d.policy,
                         "fallback": d.fallback,
+                        "issues": [issue.model_dump() for issue in d.issues],
                         "claims": [{"refs": c.refs, "mode": c.mode} for c in d.claims],
                         "gap": d.gap,
                         "refs": [r.id for r in d.rows],

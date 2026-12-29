@@ -6,8 +6,9 @@ from unicodedata import normalize
 
 from ..knowledge.store import Snapshot
 from ..models import ModelError
-from ..schemas import Claim, Draft
+from ..schemas import Claim, Draft, EditIssue, FallbackDetail
 from .evidence import Book, Evidence
+from .notices import notice
 from .questions import clearly_personal
 from .validation import Decision, validate
 
@@ -20,6 +21,7 @@ _GUIDE = re.compile(r"(?:查看|查询|以).{0,40}(?:记录|状态|进度|结果
 _WRITES = re.compile("删除|发布|提交|修改|转交|确认支付|申请|取消")
 _DIRECTIONS = re.compile(r"「[^」]+」|页面|菜单|入口")
 _LABEL = re.compile(r"「[^」]+」|【[^】]+】|“[^”]+”")
+_METHOD = re.compile(r"怎么|如何|怎样|步骤|流程|在哪|方法|操作顺序")
 _BOUNDARY = re.compile(r"(?<=[。！？])")
 
 
@@ -37,32 +39,57 @@ def _sentences(text: str) -> list[str]:
     return [s.strip() for s in _BOUNDARY.split(text) if s.strip()]
 
 
-def _faithful(texts: list[str], original: str) -> bool:
-    """在完整原句上接受称呼、语序连接等轻量编辑。限定语所在句一律保留。"""
+def _edit_issue(texts: list[str], original: str, *, polite: bool = True) -> EditIssue | None:
+    """返回首个失败原因。原文风险和失败原因独立，不能由保护词推断改错了什么。"""
+
+    def key(value: str) -> str:
+        normalized = _normal(value)
+        return normalized.replace(",请先", ",先") if polite else normalized
+
     source = _sentences(original)
+    keys = [key(s) for s in source]
     indexes = []
     for text in texts:
         if len(text.splitlines()) != 1:
-            return False
+            return "multiline"
         for sentence in _sentences(text):
-            # 逐句闭合，不能将未核实的话拆在两条 claim 中拼出一条新断言。
-            key = _normal(sentence)
             prior = indexes[-1] if indexes else -1
+            value = key(sentence)
+            matches = [i for i, k in enumerate(keys) if k == value and value]
+            if not matches:
+                # 只把能定位到同一原句、但引号内内容变化的情况归为按钮名变化。
+                if _LABEL.search(sentence) and any(
+                    _LABEL.sub("□", key(s)) == _LABEL.sub("□", value) for s in source
+                ):
+                    return "label_changed"
+                return "sentence_mismatch"
+            later = [i for i in matches if i > prior]
+            if not later:
+                return "sentence_order"
             match = next(
-                (i for i, s in enumerate(source) if i > prior and key and key == _normal(s)), None
+                (i for i in later if _LABEL.findall(sentence) == _LABEL.findall(source[i])), None
             )
-            if match is None or _LABEL.findall(sentence) != _LABEL.findall(source[match]):
-                return False
+            if match is None:
+                return "label_changed"
             indexes.append(match)
-    # 防止去掉条件或例外。含数字、前置条件、权限、否定的原子句禁止省略。
-    return bool(indexes) and (len(indexes) == len(source) or not _PROTECTED.search(original))
+    if not indexes:
+        return "sentence_mismatch"
+    if len(indexes) != len(source) and _PROTECTED.search(original):
+        return "missing_protected_sentence"
+    return None
+
+
+def _issue(target: int, row: Evidence, reason: EditIssue) -> FallbackDetail:
+    return FallbackDetail(
+        target=target, ref=row.id, reason=reason, protected=bool(_PROTECTED.search(row.text))
+    )
 
 
 def _original(row: Evidence) -> Claim:
     return Claim(text=row.text, refs=[row.id], mode="original")
 
 
-def _guide(question: str, draft: Draft, book: Book) -> Decision:
+def _guide(question: str, draft: Draft, book: Book, terms: tuple[str, ...]) -> Decision:
     # 只交付明确可查的位置，不把其他用户或机构的记录当成当前客户的记录。
     rows = []
     claims = []
@@ -79,10 +106,16 @@ def _guide(question: str, draft: Draft, book: Book) -> Decision:
             claims.append(Claim(text=sentence, refs=[ref], mode="guide"))
             rows.append(row)
             break
-    return Decision(draft.target, "account_required", tuple(rows), claims=tuple(claims))
+    return Decision(
+        draft.target,
+        "account_required",
+        tuple(rows),
+        claims=tuple(claims),
+        notice=notice(question, draft.topic, draft.gap, book, terms, account=True),
+    )
 
 
-def _wording(decision: Decision, draft: Draft) -> Decision:
+def _wording(decision: Decision, draft: Draft, question: str) -> Decision:
     """单行草稿逐项比较。任一不合格的草稿仅使关联原文整行回退。"""
     if decision.policy and decision.claims:
         return decision
@@ -91,23 +124,46 @@ def _wording(decision: Decision, draft: Draft) -> Decision:
         for ref in proposal.refs:
             groups.setdefault(ref, []).append(proposal)
     verified = []
-    fallback = None
-    for row in decision.rows:
+    issues = []
+    rows = decision.rows
+    # 仅对独立的规则答案按模型的主次顺序展示。操作、必要上下文和权限条款保持原顺序。
+    if (
+        draft.kind == "direct"
+        and not decision.policy
+        and set(groups) == {r.id for r in rows}
+        and not _METHOD.search(question)
+        and re.search(r"吗|是否|能否|会不会|可以|几|多少|多久|什么|谁", question)
+    ):
+        by_id = {r.id: r for r in rows}
+        if not any(r.section.required for r in rows):
+            rows = tuple(by_id[ref] for ref in groups)
+    for row in rows:
         proposals = groups.get(row.id, [])
         # 补回必要上下文，保留受保护的条款。未经额外核验的跨行推断只展示原文。
         if not proposals or decision.policy:
             verified.append(_original(row))
             continue
         texts = [p.text for p in proposals]
-        if any(len(p.refs) != 1 for p in proposals) or not _faithful(texts, row.text):
-            fallback = "protected" if _PROTECTED.search(row.text) else "unsupported_edit"
+        issue = (
+            "multi_reference"
+            if any(len(p.refs) != 1 for p in proposals)
+            else _edit_issue(texts, row.text)
+        )
+        if issue:
+            issues.append(_issue(draft.target, row, issue))
             verified.append(_original(row))
             continue
         if texts == [row.text]:
             verified.append(_original(row))
         else:
             verified.extend(Claim(text=t, refs=[row.id], mode="draft") for t in texts)
-    return replace(decision, claims=tuple(verified), fallback=fallback)
+    # 保留原有分类，历史统计仍能按子问计数。新诊断精确到每次回退的证据行。
+    fallback = None
+    if issues:
+        fallback = "protected" if any(i.protected for i in issues) else "unsupported_edit"
+    return replace(
+        decision, rows=rows, claims=tuple(verified), fallback=fallback, issues=tuple(issues)
+    )
 
 
 def assess(snapshot: Snapshot, book: Book, question: str, draft: Draft) -> Decision:
@@ -115,8 +171,21 @@ def assess(snapshot: Snapshot, book: Book, question: str, draft: Draft) -> Decis
     if any(ref not in book.rows for ref in (*choice.refs, *draft.guide_refs)):
         raise ModelError("invalid_reference")
     if choice.kind == "account" or clearly_personal(question):
-        return _guide(question, draft, book)
-    evidence = validate(snapshot, book, question, choice)
+        return _guide(question, draft, book, snapshot.manifest.terms)
+    evidence = validate(snapshot, book, question, choice, cautions=bool(_METHOD.search(question)))
+    if evidence.reason in {
+        "missing_evidence",
+        "missing_value",
+        "missing_duration",
+        "scope_mismatch",
+        "incomplete_chain",
+    }:
+        return replace(
+            evidence,
+            notice=notice(
+                question, draft.topic, draft.gap, book, snapshot.manifest.terms, account=False
+            ),
+        )
     if evidence.reason != "ok":
         return evidence
     # 操作入口不能授予资格。恢复同任务的显式前提，权限问法只展示限制。
@@ -140,8 +209,13 @@ def assess(snapshot: Snapshot, book: Book, question: str, draft: Draft) -> Decis
                 tuple(scope.values()),
                 claims=tuple(_original(r) for r in scope.values()),
                 fallback="qualification",
+                issues=tuple(
+                    _issue(draft.target, book.rows[k], "qualification")
+                    for k in choice.refs
+                    if k not in scope
+                ),
             )
         if scope and any(k not in {r.id for r in evidence.rows} for k in scope):
             rows = {**scope, **{r.id: r for r in evidence.rows}}
             evidence = replace(evidence, rows=tuple(rows.values()))
-    return _wording(evidence, draft)
+    return _wording(evidence, draft, question)

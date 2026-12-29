@@ -1,13 +1,13 @@
 """无网络的证据核验。先核对证据是否可用，可选标注仅对覆盖的规则做额外验证。"""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from ..knowledge.chunking import tokenize
 from ..knowledge.store import Snapshot
 from ..models import ModelError, ModelResult
-from ..schemas import Choice, Claim, Gap
+from ..schemas import Choice, Claim, FallbackDetail, Gap
 from .evidence import Book, Evidence
 from .policies import check_policy
 
@@ -22,6 +22,8 @@ class Decision:
     policy: bool = False
     claims: tuple[Claim, ...] = ()
     fallback: str | None = None
+    issues: tuple[FallbackDetail, ...] = ()
+    notice: str = field(default="", repr=False)
 
 
 class SemanticReviewer(Protocol):
@@ -91,7 +93,7 @@ def _incompatible(
     return None
 
 
-def _with_context(choice: Choice, book: Book) -> tuple[Evidence, ...]:
+def _with_context(choice: Choice, book: Book, *, cautions: bool) -> tuple[Evidence, ...]:
     ids = dict.fromkeys(choice.refs)
     for key in choice.refs:
         row = book.rows[key]
@@ -99,7 +101,9 @@ def _with_context(choice: Choice, book: Book) -> tuple[Evidence, ...]:
         for context_key in book.required.get(key, ()):
             context = book.rows[context_key]
             restriction = context.section.heading_path[-1].startswith(("限制", "例外", "适用范围"))
-            if choice.kind == "steps" or restriction:
+            # A1 单个操作环节也要保留同一任务明确标出的风险和注意事项。
+            warning = cautions and context.section.heading_path[-1].startswith(("注意事项", "风险"))
+            if choice.kind == "steps" or restriction or warning:
                 ids[context_key] = None
         # 不允许从一个普通段落只摘半段，列表、表格仍以条目为单位。
         same = {
@@ -121,7 +125,9 @@ def _with_context(choice: Choice, book: Book) -> tuple[Evidence, ...]:
     )
 
 
-def validate(snapshot: Snapshot, book: Book, question: str, choice: Choice) -> Decision:
+def validate(
+    snapshot: Snapshot, book: Book, question: str, choice: Choice, *, cautions: bool = False
+) -> Decision:
     target = choice.target
     if any(k not in book.rows for k in choice.refs):
         raise ModelError("invalid_reference")
@@ -147,4 +153,4 @@ def validate(snapshot: Snapshot, book: Book, question: str, choice: Choice) -> D
         return Decision(target, "scope_mismatch")
     if error := _incompatible(question, selected, book, snapshot.manifest.terms):
         return Decision(target, error)
-    return Decision(target, "ok", _with_context(choice, book))
+    return Decision(target, "ok", _with_context(choice, book, cautions=cautions))

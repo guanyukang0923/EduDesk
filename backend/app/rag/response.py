@@ -18,7 +18,7 @@ UNKNOWN = {
 def _part(item: Decision, *, natural: bool) -> Part:
     args = dict(target=item.target, reason_code=item.reason)
     if natural and item.reason == "account_required":
-        text = "这里无法直接查询账号记录，目前还不知道实际结果。"
+        text = item.notice or "这里无法直接查询账号记录，目前还不知道实际结果。"
         if item.claims:
             text += "\n" + "\n".join(c.text for c in item.claims)
         return Part(
@@ -33,7 +33,9 @@ def _part(item: Decision, *, natural: bool) -> Part:
         return Part(**args, status="clarify", text=text)
     if item.reason != "ok" or not item.rows:
         text = UNKNOWN.get(item.reason, "目前还不知道确切答案，需要进一步核实。")
-        if natural and item.reason == "missing_evidence" and item.gap == "limit":
+        if natural and item.notice:
+            text = item.notice
+        elif natural and item.reason == "missing_evidence" and item.gap == "limit":
             text = "具体上限目前还不知道，需要进一步核实。"
         return Part(**args, status="unknown", text=text)
     claims = list(item.claims)
@@ -49,6 +51,67 @@ def _part(item: Decision, *, natural: bool) -> Part:
         refs=list(dict.fromkeys(ref for c in claims for ref in c.refs)),
         claims=claims,
     )
+
+
+type ClaimKey = tuple[str, tuple[str, ...]]
+
+
+def _covered(short: list[ClaimKey], long: list[ClaimKey]) -> bool:
+    """必须能在同一份回复中依次找到，禁止只按文本集合去重。"""
+    cursor = iter(long)
+    return all(key in cursor for key in short)
+
+
+def _copy_a1(items: list[Decision], parts: list[Part]) -> str:
+    """仅合并相邻、同文同源且一方完整覆盖另一方的答复。保留有序操作和独立提示。"""
+    lines = []
+    start = 0
+    while start < len(parts):
+        item, part = items[start], parts[start]
+        if part.status != "answered":
+            text = part.text
+            if len(parts) > 1 and not item.notice and item.reason != "clarify":
+                if item.gap == "value":
+                    text = "至于您问的具体数值，" + text
+                elif item.gap != "limit":
+                    text = f"关于第 {part.target} 个问题，" + text
+            if text in lines:
+                text = f"关于第 {part.target} 个问题，" + part.text
+            lines.append(text)
+            start += 1
+            continue
+
+        sequence = [(c.text, tuple(c.refs)) for c in part.claims]
+        end = start + 1
+        while end < len(parts) and parts[end].status == "answered":
+            other = [(c.text, tuple(c.refs)) for c in parts[end].claims]
+            if _covered(sequence, other):
+                sequence = other
+            elif not _covered(other, sequence):
+                break
+            end += 1
+        if end > start + 1:
+            _mark_shared(parts[start:end])
+        lines.extend(text for text, _ in sequence)
+        start = end
+    return "\n".join(lines)
+
+
+def _mark_shared(group: list[Part]) -> None:
+    targets: dict[ClaimKey, list[int]] = {}
+    for part in group:
+        for claim in part.claims:
+            ids = targets.setdefault((claim.text, tuple(claim.refs)), [])
+            if part.target not in ids:
+                ids.append(part.target)
+    for part in group:
+        published = []
+        for claim in part.claims:
+            ids = targets[claim.text, tuple(claim.refs)]
+            if len(ids) > 1:
+                claim = claim.model_copy(update={"shared_targets": ids.copy()})
+            published.append(claim)
+        part.claims = published
 
 
 def render(request_id: str, version: str, items: list[Decision], diagnostics: Diagnostics) -> Reply:
@@ -70,18 +133,19 @@ def render(request_id: str, version: str, items: list[Decision], diagnostics: Di
                 line=row.line,
                 original=row.raw,
             )
+        if natural:
+            continue
         if part.status == "answered":
             for line in part.text.splitlines():
                 lines[line] = None
         else:
             prefix = f"关于第 {part.target} 个问题，" if len(parts) > 1 else ""
-            if natural and len(parts) > 1 and item.gap in {"limit", "value"}:
-                prefix = "" if item.gap == "limit" else "至于您问的具体数值，"
             # 独立未知项不能因同句去重而丢失。
             if prefix + part.text in lines:
                 prefix = f"关于第 {part.target} 个问题，"
             lines[prefix + part.text] = None
 
+    copy_text = _copy_a1(items, parts) if natural else "\n".join(lines)
     statuses = {p.status for p in parts}
     if len(statuses) == 1:
         status = parts[0].status
@@ -97,6 +161,6 @@ def render(request_id: str, version: str, items: list[Decision], diagnostics: Di
         reason_code=parts[0].reason_code if len(reasons) == 1 else "mixed",
         parts=parts,
         sources=list(sources.values()),
-        copy_text="\n".join(lines),
+        copy_text=copy_text,
         diagnostics=diagnostics,
     )

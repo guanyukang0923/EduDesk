@@ -13,6 +13,11 @@ from backend.app.schemas import DraftPlan
 ROOT = Path(__file__).parent
 
 
+def faithful(texts, original):
+    # 固定第二轮口径，不使用后续增加的从句礼貌词变换。
+    return drafting._edit_issue(texts, original, polite=False) is None
+
+
 def rows(name):
     with (ROOT / name).open(encoding="utf-8") as file:
         return [json.loads(line) for line in file]
@@ -33,7 +38,7 @@ def inspect_case(answer, sample, *, verify=False):
         for ref, proposals in groups.items():
             texts = [p.text for _, p in proposals]
             multi = any(len(p.refs) != 1 for _, p in proposals)
-            failed = multi or not drafting._faithful(texts, sources[ref])
+            failed = multi or not faithful(texts, sources[ref])
             if failed:
                 targets.add(choice.target)
                 rejected.update((choice.target, i) for i, _ in proposals)
@@ -66,7 +71,7 @@ def probes(answers):
     return_rule = _plain(answers[17]["sources"][0]["original"])
     for name, source, idx in [("预览结论", preview, -1), ("仅保留在线分支", return_rule, 0)]:
         sentence = drafting._sentences(source)[idx]
-        print(name, "接受" if drafting._faithful([sentence], source) else "回退")
+        print(name, "接受" if faithful([sentence], source) else "回退")
 
 
 def main():

@@ -257,3 +257,40 @@ def test_compare_cli_fails_closed_without_opt_in(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         compare_qa.main()
     assert exc.value.code == 2
+
+
+def test_a1_fallback_diagnostics_only_include_metadata(service):
+    from backend.app.schemas import Draft, DraftClaim, DraftPlan
+
+    client, model = service
+    client.app.state.variant = "A1"
+    proposal = DraftClaim(text="伪造的私人回复", refs=["E1"])
+    plan = DraftPlan(
+        choices=[Draft(target=1, kind="steps", claims=[proposal], gap="none", topic=PRIVATE)]
+    )
+    model.generate_json.return_value = ModelResult(plan, 3, 45, 24)
+    response = client.post(URL, json={"question": QUESTION})
+    data = response.json()
+    assert response.status_code == 200
+    details = data["diagnostics"]["fallbacks"]
+    assert details == [{"target": 1, "ref": "E1", "reason": "sentence_mismatch", "protected": True}]
+    trace = stages(client, data)
+    assert trace["validation"]["items"][0]["issues"] == details
+    for secret in (PRIVATE, proposal.text):
+        assert secret not in response.text + str(trace)
+
+
+def test_a1_topic_never_becomes_an_assertion_or_trace_content(service):
+    from backend.app.schemas import Draft, DraftPlan
+
+    client, model = service
+    client.app.state.variant = "A1"
+    plan = DraftPlan(
+        choices=[Draft(target=1, kind="unknown", claims=[], gap="rule", topic=PRIVATE)]
+    )
+    model.generate_json.return_value = ModelResult(plan, 3, 45, 24)
+    response = client.post(URL, json={"question": "能处理这件事吗？"})
+    data = response.json()
+    assert data["status"] == "unknown" and "不知道" in data["copy_text"]
+    assert PRIVATE not in response.text + str(stages(client, data))
+    assert not data["sources"]
