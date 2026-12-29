@@ -82,6 +82,11 @@ function revisit(item: HistoryItem) {
   submitted.value = item.question
 }
 
+function clearHistory() {
+  recent.value = []
+  if (selected.value) compose()
+}
+
 async function submit(text: string) {
   const query = text.trim()
   if (!query || text.length > 1000 || loading.value) return
@@ -97,7 +102,9 @@ async function submit(text: string) {
     ready.value = true
     const item = { question: query, answer }
     selected.value = item
-    recent.value = [item, ...recent.value.filter(entry => entry.question !== query)].slice(0, 15)
+    const previous = recent.value.filter(entry =>
+      entry.answer.kb_version === answer.kb_version && entry.question !== query)
+    recent.value = [item, ...previous].slice(0, 15)
   } catch (cause) {
     if (active !== request) return
     error.value = deadline.aborted ? '查询超时，请重试。'
@@ -147,7 +154,7 @@ onUnmounted(() => {
       <button class="new" @click="compose()"><Plus />新提问 <kbd>{{ shortcut }}</kbd></button>
       <div class="recent-label">
         <History /> 最近提问
-        <button v-if="recent.length" class="icon" title="清空本页提问记录" aria-label="清空提问记录" @click="recent = []"><Trash2 /></button>
+        <button v-if="recent.length" class="icon" title="清空本页提问记录" aria-label="清空提问记录" @click="clearHistory"><Trash2 /></button>
       </div>
       <nav>
         <p v-if="!recent.length" class="empty">暂无提问记录</p>

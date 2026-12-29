@@ -24,15 +24,23 @@ interface Diagnostics {
   added_evidence?: number
 }
 
+interface Claim {
+  text: string
+  refs: string[]
+  shared_targets?: number[]
+}
+
 export interface Reply {
   request_id: string
   status: Status
   kb_version: string
   copy_text: string
   parts: {
+    target: number
+    text: string
     status: 'answered' | 'unknown' | 'clarify'
     reason_code: string
-    claims: { text: string; refs: string[] }[]
+    claims: Claim[]
   }[]
   sources: Source[]
   diagnostics: Diagnostics
@@ -64,25 +72,87 @@ export async function ask(question: string, signal: AbortSignal): Promise<Reply>
   const data: Reply = await response.json()
   if (!['answered', 'unknown', 'partial', 'clarify'].includes(data.status)
     || !data.copy_text?.trim() || !Array.isArray(data.sources) || !Array.isArray(data.parts)
-    || !data.diagnostics || !data.request_id || !data.parts.length) {
+    || !data.diagnostics || !data.request_id || !data.kb_version || !data.parts.length) {
     throw new Error('未获取到可用回复，请重试。')
   }
-  const sources = new Set(data.sources.filter(s => s.original?.trim() && s.heading_path?.length).map(s => s.id))
-  if ((['answered', 'partial'].includes(data.status) && !data.parts.some(p => p.status === 'answered'))
-    || sources.size !== data.sources.length
-    || data.parts.some(part => !Array.isArray(part.claims)
-      || (part.status === 'answered' && !part.claims.length)
-      || part.claims.some(c => !c.refs?.length || c.refs.some(id => !sources.has(id))))) {
+  try {
+    annotatedLines(data)
+  } catch {
     throw new Error('回复的引用不完整，请重试。')
   }
   return data
 }
 
-// 展示和复制都以服务端最终话术为准。只为能精确匹配的完整行附加已发布的引用。
+// 与后端相同，只合并同文同源、按顺序完整覆盖的相邻答复。旧版没有共享标记。
+function covers(long: Claim[], short: Claim[]) {
+  let cursor = 0
+  for (const row of long) {
+    const other = short[cursor]
+    if (row.text !== other.text || row.refs.join() !== other.refs.join()) continue
+    const shared = row.shared_targets
+    if (shared || other.shared_targets) {
+      if (!shared?.length || shared.join() !== other.shared_targets?.join()) continue
+    }
+    if (++cursor === short.length) return true
+  }
+  return false
+}
+
+function requireMatch(valid: boolean): asserts valid {
+  if (!valid) throw new Error('话术与结论不一致')
+}
+
+// 单次按顺序消费服务端话术。任何多出、遗漏或被调换的行都不进入可复制状态。
 export function annotatedLines(reply: Reply) {
-  const claims = reply.parts.flatMap(part => part.claims)
-  return reply.copy_text.split('\n').map(text => {
-    const refs = new Set(claims.filter(c => c.text === text).flatMap(c => c.refs))
-    return { text, refs: reply.sources.filter(source => refs.has(source.id)) }
-  })
+  const sources = new Map(reply.sources.map(source => [source.id, source]))
+  requireMatch(sources.size === reply.sources.length &&
+    reply.sources.every(s => !!s.original?.trim() && !!s.heading_path?.length))
+
+  const statuses = new Set(reply.parts.map(p => p.status))
+  const expected = statuses.size === 1 ? reply.parts[0].status
+    : statuses.has('answered') ? 'partial' : 'clarify'
+  requireMatch(reply.status === expected)
+  const copy = reply.copy_text.split('\n')
+  const result: { text: string; refs: Source[] }[] = []
+  let pending: Claim[] = []
+
+  function publish(claims: Claim[]) {
+    for (const claim of claims) {
+      requireMatch(copy[result.length] === claim.text)
+      result.push({ text: claim.text, refs: claim.refs.map(id => sources.get(id)!) })
+    }
+  }
+
+  for (const part of reply.parts) {
+    const { text, claims, status, target } = part
+    requireMatch(Number.isInteger(target) && target > 0 && !!text.trim() && Array.isArray(claims))
+    requireMatch(claims.every(c => !!c.text.trim() && Array.isArray(c.refs) &&
+      c.refs.length > 0 && c.refs.every(id => sources.has(id))))
+    const rows = claims.map(c => c.text)
+    if (status === 'answered') {
+      requireMatch(text === rows.join('\n'))
+      if (!pending.length || covers(claims, pending)) pending = claims
+      else if (!covers(pending, claims)) {
+        publish(pending)
+        pending = claims
+      }
+      continue
+    }
+
+    publish(pending)
+    pending = []
+    // 个案查询可在首行能力说明后附带有出处的自查指引。
+    const [notice] = text.split('\n')
+    requireMatch((status === 'unknown' || status === 'clarify') &&
+      !!notice.trim() && text === [notice, ...rows].join('\n'))
+    const ordinal = '关于第 ' + target + ' 个问题，'
+    const prefixes = ['', ordinal, ordinal + ordinal, '至于您问的具体数值，']
+    const line = copy[result.length]
+    requireMatch(prefixes.some(prefix => line === prefix + notice))
+    result.push({ text: line, refs: [] })
+    publish(claims)
+  }
+  publish(pending)
+  requireMatch(result.length === copy.length)
+  return result
 }

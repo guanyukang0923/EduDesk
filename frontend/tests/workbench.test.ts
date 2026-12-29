@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App as VueApp } from 'vue'
 import App from '../src/App.vue'
-import type { Reply, Status } from '../src/api'
+import { annotatedLines, type Reply, type Status } from '../src/api'
 
 const writeText = vi.fn()
 const query = vi.fn<typeof fetch>()
@@ -31,9 +31,10 @@ function reply(status: Status = 'answered'): Reply {
   const content = { answered: text, unknown, clarify, partial: text + '\n' + unknown }
   const hasSource = status === 'answered' || status === 'partial'
   const parts: Reply['parts'] = []
-  if (hasSource) parts.push({ status: 'answered', reason_code: 'ok', claims: [{ text, refs: ['E9'] }] })
+  if (hasSource) parts.push({ target: 1, text, status: 'answered', reason_code: 'ok', claims: [{ text, refs: ['E9'] }] })
   if (status !== 'answered') {
-    parts.push({ status: status === 'clarify' ? 'clarify' : 'unknown', reason_code: 'missing_evidence', claims: [] })
+    parts.push({ target: parts.length + 1, text: status === 'clarify' ? clarify : unknown,
+      status: status === 'clarify' ? 'clarify' : 'unknown', reason_code: 'missing_evidence', claims: [] })
   }
   return {
     request_id: 'request-1', status, copy_text: content[status], kb_version: 'kb-test',
@@ -167,11 +168,76 @@ describe('工作台提问', () => {
     expect(query).toHaveBeenCalledTimes(1)
     await click('.recent-label button')
     expect(document.querySelector('.entry')).toBeNull()
+    expect(document.querySelector('.reply .primary')).toBeNull()
+    expect(document.querySelector('.results')).toBeNull()
     expect(localStorage.length).toBe(0)
+  })
+
+  it('新查询返回不同知识版本时不允许继续打开旧回复', async () => {
+    const newer = { ...reply(), request_id: 'req-new', kb_version: 'kb-new' }
+    query.mockResolvedValueOnce(Response.json(reply())).mockResolvedValueOnce(Response.json(newer))
+    await click('.sample')
+    await vi.waitFor(() => expect(get('.diagnostics').textContent).toContain('kb-test'))
+    const old = get('.entry').textContent
+    await click('.new')
+    await click('.sample:nth-child(2)')
+    await vi.waitFor(() => expect(get('.diagnostics').textContent).toContain('kb-new'))
+    expect(document.querySelectorAll('.entry')).toHaveLength(1)
+    expect(get('.entry').textContent).not.toEqual(old)
   })
 })
 
 describe('纯净复制', () => {
+  it.each(['增加无据结论', '删掉未知项', '篡改子问结论', '添加不匹配的子问编号'])('%s 时不发布回答', async kind => {
+    const data = reply('partial')
+    if (kind === '增加无据结论') data.copy_text += '\n当天即可完成。'
+    if (kind === '删掉未知项') data.copy_text = data.parts[0].text
+    if (kind === '篡改子问结论') data.parts[0].text = '无需申请。'
+    if (kind === '添加不匹配的子问编号') data.copy_text = data.copy_text.replace('\n', '\n关于第 3 个问题，')
+    query.mockResolvedValueOnce(Response.json(data))
+    await click('.sample')
+    await vi.waitFor(() => expect(get('[role=alert]').textContent).toContain('引用不完整'))
+    expect(document.querySelector('.reply')).toBeNull()
+  })
+
+  it.each(['至于您问的具体数值，', '关于第 2 个问题，', '关于第 2 个问题，关于第 2 个问题，'])('保留未回答行的前缀 %s', prefix => {
+    const data = reply('partial')
+    data.copy_text = data.copy_text.replace('\n', '\n' + prefix)
+    expect(annotatedLines(data)[1]).toEqual({ text: prefix + data.parts[1].text, refs: [] })
+  })
+
+  it('相同文字按顺序引用各自的出处', () => {
+    const data = reply()
+    const [part] = data.parts
+    data.sources.push({ ...data.sources[0], line: 51, id: 'E12' })
+    data.parts.push({ ...part, target: 2, claims: [{ text: part.text, refs: ['E12'] }] })
+    data.copy_text += '\n' + part.text
+    expect(annotatedLines(data).map(row => row.refs.map(s => s.id))).toEqual([['E9'], ['E12']])
+    data.copy_text = part.text
+    expect(() => annotatedLines(data)).toThrow()
+  })
+
+  it('同文同源共享结论按完整答复的顺序显示', () => {
+    const data = reply()
+    const [part] = data.parts
+    part.claims[0].shared_targets = [1, 2]
+    data.copy_text = '请先核对资料。\n' + part.text
+    data.parts.push({ ...part, target: 2, text: data.copy_text,
+      claims: [{ text: '请先核对资料。', refs: ['E9'] }, ...part.claims] })
+    expect(annotatedLines(data).map(row => row.text).join('\n')).toBe(data.copy_text)
+  })
+
+  it('自查入口有单独引用，不能隐去实际记录未知的说明', () => {
+    const data = reply('unknown')
+    const [part] = data.parts
+    const guide = '您可以在申请页面查看当前进度。'
+    data.sources = reply().sources
+    data.copy_text = part.text += '\n' + guide
+    part.claims = [{ text: guide, refs: ['E9'] }]
+    expect(annotatedLines(data).map(row => row.refs.length)).toEqual([0, 1])
+    data.copy_text = guide
+    expect(() => annotatedLines(data)).toThrow()
+  })
   it.each(['answered', 'partial', 'unknown', 'clarify'] as const)('只复制服务端最终话术，状态 %s', async status => {
     const data = reply(status)
     query.mockResolvedValueOnce(Response.json(data))
