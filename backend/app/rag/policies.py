@@ -18,6 +18,15 @@ class PolicyDecision:
     clauses: tuple[tuple[str, Line], ...] = ()
 
 
+@dataclass(frozen=True)
+class PolicyDiagnosis:
+    """待回读坐标只供检索使用。原文不足时 decision 不含可发布结论。"""
+
+    decision: PolicyDecision
+    missing: tuple[Line, ...] = ()
+    terms: tuple[str, ...] = ()
+
+
 _MISSING = PolicyDecision("missing_evidence")
 _CONFLICT = PolicyDecision("conflict")
 _CLARIFY = PolicyDecision("clarify")
@@ -37,7 +46,7 @@ def _actions(text: str) -> list[str]:
 
 def _evidence(
     facts: list[Fact], sections: dict[str, Section], available: set[Line]
-) -> PolicyDecision:
+) -> PolicyDiagnosis:
     """同一行可支持多项事实。正文序号与 Markdown 源文件行号不能混用。"""
     lines = {}
     scopes = set()
@@ -45,16 +54,17 @@ def _evidence(
         section = sections[fact.section_id]
         scopes.add((section.product, section.edition))
         line = (fact.section_id, section.source_lines[fact.body_line - 1])
-        if line not in available:
-            return _MISSING
         lines[line] = None
     if not lines or len(scopes) != 1:
-        return _MISSING
-    return PolicyDecision("ok", tuple(lines))
+        return PolicyDiagnosis(_MISSING)
+    missing = tuple(line for line in lines if line not in available)
+    if missing:
+        return PolicyDiagnosis(_MISSING, missing)
+    return PolicyDiagnosis(PolicyDecision("ok", tuple(lines)))
 
 
 def _permission(
-    rules: list[Fact], role: str, action: str, grant: Fact | None, question: str
+    rules: list[Fact], role: str, action: str, grant: Fact | None, question: str, *, later: bool
 ) -> list[Fact] | PolicyDecision:
     """角色自身权限是必要前提。单独授权只能作为同动作、同资源的条件分支。"""
     # 当前标注约定“转交前已结束的课节”是“已结束的课节”的子集。
@@ -63,7 +73,7 @@ def _permission(
         for f in rules
         if f.subject == role
         and f.relation == action
-        and (grant is None or grant.scope.endswith(f.scope))
+        and (f.scope == "已结束的课节" if later else grant is None or grant.scope.endswith(f.scope))
     ]
     base = [f for f in matching if f.condition == _BY_ROLE]
     if not base:
@@ -85,11 +95,16 @@ def _permission(
 
 
 def _answer(
-    selected: list[Fact], sections: dict[str, Section], available: set[Line], grant: Fact | None
-) -> PolicyDecision:
-    decision = _evidence(selected, sections, available)
-    if decision.reason != "ok":
-        return decision
+    selected: list[Fact],
+    sections: dict[str, Section],
+    available: set[Line],
+    grant: Fact | None,
+    *,
+    later: bool,
+) -> PolicyDiagnosis:
+    proof = _evidence(selected, sections, available)
+    if proof.decision.reason != "ok":
+        return proof
     # 仅对已证明的身份权限套用限定义务的话术。授予身份及例外完整保留原句。
     sentences = {}
     for fact in selected:
@@ -104,22 +119,111 @@ def _answer(
             clause = f"仅凭{fact.subject}身份不会获得{fact.object}的{fact.relation}权限"
         else:
             clause = f"{fact.subject}不得{fact.relation}{fact.object}"
-        sentences[f"对于{fact.scope}，{clause}。"] = location
-    return PolicyDecision("ok", decision.lines, "".join(sentences), tuple(sentences.items()))
+        if later:
+            # 身份延续仅是提问中的假设，不能声称转交会永久授予该身份。
+            sentences[f"如果之后没有更换教师，等该课节结束并生成回放后，{clause}。"] = location
+        else:
+            sentences[f"对于{fact.scope}，{clause}。"] = location
+    return PolicyDiagnosis(
+        PolicyDecision("ok", proof.decision.lines, "".join(sentences), tuple(sentences.items()))
+    )
 
 
 def check_policy(snapshot: Snapshot, question: str, available: set[Line]) -> PolicyDecision | None:
-    """返回 None 表示交给通用流程。个案查询由上游先行拦截。
+    """A0/A1 单轮基线不启用跨时间推理。"""
+    report = _diagnose(snapshot, question, available, a2=False)
+    return report.decision if report else None
 
-    先按本版全部标注和原问题确定待证关系，最后才核对候选。模型改引操作说明、
-    只引用授予角色的条款，或少选一条例外，都无法改变待证关系。
+
+def diagnose_policy(
+    snapshot: Snapshot, question: str, available: set[Line]
+) -> PolicyDiagnosis | None:
+    """A2 按原问题和本版事实诊断，不依赖生成模型是否主动要求补查。
+
+    返回 None 表示未启用该规则核验。个案由上游先行拦截。
     """
+    return _diagnose(snapshot, question, available, a2=True)
+
+
+def _single_time(q: str, transfer: bool, actions: list[str]) -> str | PolicyDecision:
+    # “没上完”包含“上完”，且历史课也可能尚未结束。先检查否定和进行状态。
+    if any(w in q for w in ("进行中", "上课中", "正在上课")):
+        return _MISSING
+    if re.search(r"(?:未|没(?:有)?)(?:结束|上完)", q):
+        return _CLARIFY if transfer else _MISSING
+    if actions and ("未开始" in q or _unsupported_actions(q)):
+        return _MISSING
+    if transfer:
+        past = any(w in q for w in ("历史", "已结束", "上完", "之前", "以前"))
+        pending = "未开始" in q
+        if past == pending:
+            return _CLARIFY
+        return "已结束" if past else "未开始"
+    return ""
+
+
+def _unsupported_actions(q: str) -> bool:
+    """并列动作都需要各自的依据，不能让已识别的一项代表整组请求。"""
+    clauses = re.split(r"并且?|以及|和|、|再|然后|(?<=下载)后|(?<=回放)后", q)
+    return len(clauses) > 1 and not all(_actions(clause) for clause in clauses if clause)
+
+
+# 只在转交回放规则中区分两个时点。时间前提不能用作并列的操作授权。
+_NOT_STARTED = re.compile(r"(?:未|没(?:有)?)(?:开(?!启|通)(?:始|课)?|上课)|开课前|上课前")
+_SAME_TEACHER = re.compile(
+    r"(?:未|没(?:有)?|不)(?:再)?(?:更)?换(?:过)?(?:主讲|任课|授课)?(?:教师|人)"
+    r"|(?:教师|主讲)(?:一直)?(?:未变|不变|没(?:有)?变|没(?:有)?换)"
+    r"|(?:还是|仍然?是|一直是)(?:同一[名位]?|接手)教师"
+)
+_FINISHED = re.compile(r"结束|上完|下课|(?<![开上])课后|完课")
+
+
+def _timing(q: str, transfer: bool, actions: list[str]) -> tuple[str, bool] | PolicyDecision:
+    """返回转交适用状态和是否另有明确的课后操作时点。"""
+    if re.search(r"讲了?一半|上了?一半|上课途中|课中转交|正在上课|上课中|进行中", q):
+        return _MISSING
+    start = _NOT_STARTED.search(q)
+    if not start:
+        # 只知道课后要下载，不能反推课程转交时已经结束。
+        if transfer and re.search(r"转交后.*(?:等|待).*(?:结束|上完|下课)", q):
+            return _CLARIFY
+        status = _single_time(q, transfer, actions)
+        return status if isinstance(status, PolicyDecision) else (status, False)
+    if not transfer:
+        return _MISSING
+    if "历史" in q or _FINISHED.search(q, 0, start.start()):
+        return _CLARIFY
+    if not actions:
+        return "未开始", False
+    if re.search(r"(?:未|没(?:有)?)(?:结束|上完|生成)|(?:结束|上完|下课|生成)[以之]?前", q):
+        return _MISSING
+    remaining, stable = _SAME_TEACHER.subn("", q[start.end() :])
+    if re.search(r"换.{0,5}教师|换人|再次转交|又转交|教师被换|另一个课节|另一节", remaining):
+        return _MISSING
+    if not stable:
+        return _CLARIFY
+    # 只解析课后询问的动作，避免把“没再换教师”“结束并生成”当作并列请求。
+    action = re.search(r"下载|存到本地|播放|看回放|能看", q)
+    if not action or not _FINISHED.search(q, start.end(), action.start()):
+        return _CLARIFY
+    if _unsupported_actions(q[action.start() :]):
+        return _MISSING
+    return "未开始", True
+
+
+def _diagnose(
+    snapshot: Snapshot, question: str, available: set[Line], *, a2: bool
+) -> PolicyDiagnosis | None:
     q = "".join(normalize("NFKC", question).split()).replace("老师", "教师")
     q = q.replace("已经", "已")
+    if a2:
+        q = q.replace("交接", "转交").replace("移交", "转交")
     if not snapshot.facts or any(w in q for w in ("多久", "多大", "多少", "几天", "大小")):
         return None
     # “有权限的教师怎么下载”只问操作。“不问怎么下，只问能否下”仍须核验授权。
     method = any(w in q for w in ("如何", "怎么", "在哪", "入口"))
+    if a2 and re.search(r"从哪|哪里|哪儿|步骤|怎样", q):
+        method = True
     if method and not any(w in q for w in ("能否", "能不能", "是否", "有没有", "权限吗")):
         return None
     events = [f for f in snapshot.facts if f.condition == "课程转交生效"]
@@ -139,37 +243,24 @@ def check_policy(snapshot: Snapshot, question: str, available: set[Line]) -> Pol
     if not actions and not (transfer and (role_question or change)):
         return None
     if actions and "回放" not in q and "录播" not in q:
-        return _CLARIFY
+        return PolicyDiagnosis(_CLARIFY)
     if len(named) > 1:
-        return _CLARIFY
-    # “没上完”包含“上完”，且历史课也可能尚未结束。先检查否定和进行状态。
-    if any(w in q for w in ("进行中", "上课中", "正在上课")):
-        return _MISSING
-    if re.search(r"(?:未|没(?:有)?)(?:结束|上完)", q):
-        return _CLARIFY if transfer else _MISSING
-    if actions:
-        if "未开始" in q:
-            return _MISSING
-        # 并列动作都需要各自的依据，不能让已识别的一项代表整组请求。
-        clauses = re.split(r"并且?|以及|和|、|再|然后|(?<=下载)后|(?<=回放)后", q)
-        if len(clauses) > 1 and not all(_actions(clause) for clause in clauses if clause):
-            return _MISSING
+        return PolicyDiagnosis(_CLARIFY)
+    timing = _timing(q, transfer, actions) if a2 else _single_time(q, transfer, actions)
+    if isinstance(timing, PolicyDecision):
+        return PolicyDiagnosis(timing)
+    scope, later = timing if isinstance(timing, tuple) else (timing, False)
     grant = None
     if transfer:
-        past = any(w in q for w in ("历史", "已结束", "上完", "之前", "以前"))
-        pending = "未开始" in q
-        if past == pending:
-            return _CLARIFY
-        scope = "已结束" if past else "未开始"
         eligible = [f for f in grants if scope in f.scope]
         if not eligible:
-            return _MISSING
+            return PolicyDiagnosis(_MISSING)
         if len(eligible) != 1:
-            return _CONFLICT
+            return PolicyDiagnosis(_CONFLICT)
         grant = eligible[0]
         actor = q.replace("新教师", "接手教师")
         if ("教师" in actor and grant.subject not in actor) or "学生" in q or "家长" in q:
-            return _MISSING
+            return PolicyDiagnosis(_MISSING)
         if change:
             changes = [
                 f
@@ -178,19 +269,37 @@ def check_policy(snapshot: Snapshot, question: str, available: set[Line]) -> Pol
                 and f.subject == grant.subject
                 and f.scope == grant.scope
             ]
-            return _evidence(changes, sections, available) if len(changes) <= 1 else _CONFLICT
+            return (
+                _evidence(changes, sections, available)
+                if len(changes) <= 1
+                else PolicyDiagnosis(_CONFLICT)
+            )
         if not actions:
             return _evidence([grant], sections, available)
         if named and named[0] != grant.value:
-            return _MISSING
+            return PolicyDiagnosis(_MISSING)
         role = grant.value
     else:
         role = named[0]
 
     selected = [grant] if grant else []
     for action in actions:
-        result = _permission(rights, role, action, grant, q)
+        result = _permission(rights, role, action, grant, q, later=later)
         if isinstance(result, PolicyDecision):
-            return result
+            # 标注被撤下或不完整时，可按已证实的角色查原文，仍须通过同一规则核验。
+            if (
+                a2
+                and result == _MISSING
+                and grant
+                and re.fullmatch(r"[\u4e00-\u9fff]{2,14}", role)
+                and role in sections[grant.section_id].lines[grant.body_line - 1]
+                and _evidence([grant], sections, available).decision.reason == "ok"
+                and not any(
+                    f.subject == role and f.relation == action and f.condition == _BY_ROLE
+                    for f in rights
+                )
+            ):
+                return PolicyDiagnosis(_MISSING, terms=(role, "回放", action))
+            return PolicyDiagnosis(result)
         selected.extend(result)
-    return _answer(selected, sections, available, grant)
+    return _answer(selected, sections, available, grant, later=later)
