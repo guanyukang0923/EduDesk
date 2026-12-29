@@ -2,7 +2,7 @@
 
 为虚构的在线教学产品「云课台」设计的客服内部工具。目标是让客服查规则和操作步骤、核对原文、复制回复。有依据才答，缺少依据时明确说“不知道”。不接入真实账号、订单或权限系统。
 
-**当前进度 · 第三阶段**　已实现知识构建、单轮问答、逐项原文引用、可复制回复和 SQLite 追踪。默认 A1 在一次生成中判断意图、选择证据并起草逐项回复。后端核对证据和改写，必要时退回原文。保留 A0 抽取基线和配对盲评工具。主动补查、独立模型审核和前端工作台尚未启用。参见[第二轮对照与回退分析](docs/phase-3-round-2.md)、[A1 方案与实测](docs/phase-3-a1.md)、[A0 基线](docs/phase-3.md)、[索引维护](docs/phase-2.md)和[模型验证](docs/phase-1.md)。
+**当前进度 · 第三阶段**　已实现知识构建、单轮问答、逐项原文引用、可复制回复和 SQLite 追踪。默认 A1 在一次生成中判断意图、选择证据并起草逐项回复。后端核对证据和改写，必要时退回原文。保留 A0 抽取基线和配对盲评工具。主动补查、独立模型审核和前端工作台尚未启用。参见 [P0 优化与独立验证](docs/phase-3-p0.md)、[第二轮对照与回退分析](docs/phase-3-round-2.md)、[A1 方案与实测](docs/phase-3-a1.md)、[A0 基线](docs/phase-3.md)、[索引维护](docs/phase-2.md)和[模型验证](docs/phase-1.md)。
 
 ## 本地运行
 
@@ -81,10 +81,11 @@ curl --request POST http://127.0.0.1:8000/api/v1/ask \
 
 A0 单轮问答实测命令为 `.venv/bin/python -m backend.check_qa --live`。它经本地 FastAPI TestClient 顺序发送十道固定模拟题，向量与生成均使用真实服务，遇到 HTTP 错误立即停止。运行前请确认已有知识包、额度及预算。日常 pytest 不触发这些请求。
 
-使用以下命令离线复算两版实测的运行指标。仓库附带[空白盲评表](evals/phase-3/ratings.csv)，评分口径和重新联调方法见 [A1 评测说明](docs/phase-3-a1.md)。未收齐评分时直接可复制率留空。
+使用以下命令离线校验独立题集并复算 P0 的 AI 试评。真人评审可另存[空白盲评表](evals/phase-3/p0/ratings.csv)。未收齐评分时直接可复制率留空。新题首次成绩、修复后单题复测和保留集的边界见 [P0 评测说明](docs/phase-3-p0.md)。
 
 ```bash
-.venv/bin/python -m backend.copy_eval report evals/phase-3/answers.jsonl
+.venv/bin/python -m backend.check_probe
+.venv/bin/python -m backend.copy_eval report evals/phase-3/p0/answers.jsonl evals/phase-3/p0/ai-review.csv
 ```
 
 ## 代码与设计
