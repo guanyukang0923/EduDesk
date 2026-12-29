@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.config import ConfigurationError, load_settings
+from backend.app.knowledge.build import build
 from backend.app.main import create_app
 
 REQUIRED = {
@@ -53,14 +54,30 @@ def test_environment_overrides_file_and_preserves_defaults(
     assert settings.embedding_dimensions == 1024
 
 
-def test_ready_with_required_settings_only(tmp_path: Path) -> None:
-    with TestClient(create_app(env_file=write_env(tmp_path, REQUIRED))) as client:
+def test_ready_requires_a_knowledge_package(tmp_path: Path) -> None:
+    with TestClient(
+        create_app(env_file=write_env(tmp_path, REQUIRED), knowledge_root=tmp_path)
+    ) as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/readyz").status_code == 503
+
+
+@pytest.mark.anyio
+async def test_ready_with_matching_package_and_no_network(tmp_path: Path, mock_embedder) -> None:
+    mock_embedder.settings.embedding_model = "qwen3.7-text-embedding"
+    mock_embedder.settings.embedding_dimensions = 1024
+    await build(Path(__file__).resolve().parents[2] / "knowledge", tmp_path, mock_embedder)
+    env_file = write_env(tmp_path, REQUIRED)
+    with TestClient(create_app(env_file=env_file, knowledge_root=tmp_path)) as client:
         health = client.get("/healthz")
         assert health.status_code == 200
         assert health.json() == {"status": "ok"}
         response = client.get("/readyz")
         assert response.status_code == 200
         assert response.json() == {"status": "ready"}
+    wrong_file = write_env(tmp_path, {**REQUIRED, "EMBEDDING_DIMENSIONS": "512"})
+    with TestClient(create_app(env_file=wrong_file, knowledge_root=tmp_path)) as client:
+        assert client.get("/readyz").status_code == 503
 
 
 @pytest.mark.parametrize("missing", list(REQUIRED))

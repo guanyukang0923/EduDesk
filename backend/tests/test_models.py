@@ -80,6 +80,15 @@ def completion(content, *, finish="stop", usage=None):
     )
 
 
+async def test_embedding_accepts_total_tokens_only():
+    async with mock_client(
+        lambda _: httpx2.Response(
+            200, json={"data": [{"index": 0, "embedding": [0, 1]}], "usage": {"total_tokens": 41}}
+        )
+    ) as client:
+        assert (await client.embed(["片段"])).input_tokens == 41
+
+
 async def test_embedding_validates_request_and_restores_order():
     seen = []
 

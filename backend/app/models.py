@@ -92,7 +92,11 @@ class ModelClient:
         if not np.isfinite(norms).all() or (norms == 0).any():
             raise ModelError("invalid_embedding")
         vectors = (matrix / norms).astype(np.float32)
-        return ModelResult(vectors, elapsed, _tokens(response, "prompt_tokens"))
+        # 向量请求不生成文本，部分兼容端点只报告 total_tokens。
+        tokens = _tokens(response, "total_tokens")
+        if tokens is None:
+            tokens = _tokens(response, "prompt_tokens")
+        return ModelResult(vectors, elapsed, tokens)
 
     async def generate_json[T: BaseModel](
         self, instruction: str, question: str, schema: type[T], *, max_tokens: int = 512

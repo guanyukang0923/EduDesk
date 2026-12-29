@@ -7,6 +7,8 @@ from pydantic import Field, SecretStr, ValidationError, ValidationInfo, field_va
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+KNOWLEDGE_ROOT = ENV_FILE.parent / "artifacts" / "knowledge"
+KNOWLEDGE_SOURCE = ENV_FILE.parent / "knowledge"
 
 
 class ConfigurationError(Exception):
