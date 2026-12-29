@@ -6,7 +6,7 @@
 
 线上使用 A2 和模拟资料，访客共享演示额度，请勿输入真实客户信息。可先试「转交课程后，新老师能下载历史回放吗？」，点击数字核对原文，再试「回放能保存多久？」观察资料不足时的答复。免费实例空闲后可能需要等待唤醒。
 
-**当前进度 · 本地小样本评测**　已用 8 道模拟题比较 A2、A3 自然回复和 A3 加独立语义审核。可在本地浏览器打开[逐题对照页](evals/phase-6/preview.html)，查看[效果、耗时和证据缺口](docs/phase-6-pilot.md)。线上仍运行 A2，完整评测尚未开始。
+**当前进度 · 已完成四组评测**　[30 题交互报告](evals/phase-6/full/preview.html)可在本地浏览器离线打开，按首次使用的 18 题、已用的 12 题或全部题目查看真实回复、引用和时延。[完整评测分析](docs/phase-6-full.md)比较 A2、A3、选择性审核和全量审核。线上仍运行 A2。前期探索见[八题试验](docs/phase-6-pilot.md)。
 
 客服工作台已接入 FastAPI，支持逐句查看原文、纯文本复制、修改问题、最近提问与诊断详情。A2 支持一次受控补查，可与 A1 单轮方案独立运行。参见 [A2 与客服工作台实测](docs/phase-4-5.md)、[P0 优化与独立验证](docs/phase-3-p0.md)、[第二轮对照与回退分析](docs/phase-3-round-2.md)、[A1 方案与实测](docs/phase-3-a1.md)、[A0 基线](docs/phase-3.md)、[索引维护](docs/phase-2.md)和[模型验证](docs/phase-1.md)。
 
@@ -107,6 +107,8 @@ A0 单轮问答实测命令为 `.venv/bin/python -m backend.check_qa --live`。�
 .venv/bin/python -m backend.check_probe
 .venv/bin/python -m backend.copy_eval report evals/phase-3/p0/answers.jsonl evals/phase-3/p0/ai-review.csv
 ```
+
+运行 `.venv/bin/python -m backend.eval_report` 可从[四组实测档案](evals/phase-6/full/)离线复算最新结果，无需模型额度。30 题现已全部用于评测，后续用于回归测试。
 
 ## 代码与设计
 
