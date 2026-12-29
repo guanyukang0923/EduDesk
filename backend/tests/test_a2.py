@@ -323,3 +323,18 @@ async def test_multiple_possible_platform_topics_require_more_context(kb):
     question = "Mac 上怎么在麦克风和扬声器之间选择？"
     _, gap = diagnose(kb, book, question, draft(), multiple=False, as_of=DAY)
     assert gap is None
+
+
+@pytest.mark.parametrize(
+    "question, expected",
+    [
+        ("在页面点了确认，怎么取消刚才那步？", "clarify"),
+        ("这个按钮怎么操作？", "clarify"),
+        ("批量删除这一步怎么恢复？", "unknown"),
+        ("导出的文件最多保存多久？", "unknown"),
+    ],
+)
+async def test_unresolved_action_vs_missing_rule(kb, question, expected):
+    book = make_book(kb, (hit(kb, "LS", 76),))
+    decision, gap = diagnose(kb, book, question, draft(), multiple=False, as_of=DAY)
+    assert (decision.reason == "clarify") == (expected == "clarify") and not gap

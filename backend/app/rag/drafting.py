@@ -7,7 +7,7 @@ from unicodedata import normalize
 from ..knowledge.chunking import tokenize
 from ..knowledge.store import Snapshot
 from ..models import ModelError
-from ..schemas import Claim, Draft, EditIssue, FallbackDetail
+from ..schemas import Claim, Draft, EditIssue, FallbackDetail, SearchDraft
 from .evidence import Book, Evidence
 from .notices import notice
 from .questions import clearly_personal
@@ -205,6 +205,18 @@ def assess(
     if evidence.reason == "clarify" and evidence.gap == "symptom" and not _AUDIO.search(question):
         # 模型把通用故障标作 symptom 时，不向没有提及音频的用户追问听音方向。
         return replace(evidence, gap="operation")
+    # A2 的未解操作也可能只是指代不清，不能因为模型填写 unknown 就放弃澄清。
+    if (
+        isinstance(draft, SearchDraft)
+        and draft.kind == "unknown"
+        and draft.gap in {"rule", "condition", "operation"}
+        and not draft.topic
+        and not draft.lookup
+        and re.search(r"上一步|(?:这|那)(?:个|次|一)?(?:步|操作|按钮|选项)", question)
+        and _METHOD.search(question)
+        and not any(term in question for term in snapshot.manifest.terms)
+    ):
+        return Decision(draft.target, "clarify", gap="operation")
     if _needs_operation(question, evidence, snapshot.manifest.terms):
         return Decision(draft.target, "clarify", gap="operation")
     if evidence.reason in {
