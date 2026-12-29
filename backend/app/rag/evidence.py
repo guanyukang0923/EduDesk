@@ -49,6 +49,7 @@ class Book:
 
 def _plain(line: str) -> str:
     # 原始 Markdown 另存，复制话术只清除外层展示标记。整行保留，避免裁掉限定词。
+    line = re.sub(r"^\*\*([^*：:]{1,12})\*\*\s+", r"\1：", line)
     line = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", line).replace("**", "").strip()
     line = re.sub(r"^(?:答复|回答|答|A)\s*[：:]\s*", "", line)
     return re.sub(r"^(?:[-*+] |\d+[.] )", "", line).strip()
