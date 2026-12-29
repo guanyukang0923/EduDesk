@@ -2,6 +2,10 @@
 
 为虚构的在线教学产品「云课台」设计的客服内部工具。目标是让客服查规则和操作步骤、核对原文、复制回复。有依据才答，缺少依据时明确说“不知道”。不接入真实账号、订单或权限系统。
 
+**[在线体验 EduDesk](https://www.modelscope.cn/studios/Guanyk/EduDesk?mode=full)** · [魔搭创空间](https://www.modelscope.cn/studios/Guanyk/EduDesk) · [部署、回滚与线上验收](docs/deployment.md)
+
+线上使用 A2 和模拟资料，访客共享演示额度，请勿输入真实客户信息。可先试「转交课程后，新老师能下载历史回放吗？」，点击数字核对原文，再试「回放能保存多久？」观察资料不足时的答复。免费实例空闲后可能需要等待唤醒。
+
 **当前进度 · 第四、五阶段**　客服工作台已接入 FastAPI，支持逐句查看原文、纯文本复制、修改问题、最近提问与诊断详情。A2 支持一次受控补查，可与 A1 单轮方案独立运行。参见 [A2 与客服工作台实测](docs/phase-4-5.md)、[P0 优化与独立验证](docs/phase-3-p0.md)、[第二轮对照与回退分析](docs/phase-3-round-2.md)、[A1 方案与实测](docs/phase-3-a1.md)、[A0 基线](docs/phase-3.md)、[索引维护](docs/phase-2.md)和[模型验证](docs/phase-1.md)。
 
 ## 已配置环境快速体验
