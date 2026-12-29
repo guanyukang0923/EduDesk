@@ -103,5 +103,6 @@ async function copy() {
         <div class="full"><dt>请求编号</dt><dd>{{ answer.request_id }}</dd></div>
       </dl>
     </details>
+    <slot />
   </div>
 </template>

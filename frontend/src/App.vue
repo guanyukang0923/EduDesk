@@ -1,43 +1,32 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import {
-  AlertCircle, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, CircleHelp,
-  History, Library, Lightbulb, LoaderCircle, LockKeyhole, Menu, MessageSquare, Mic,
-  MonitorPlay, PanelLeft, PenLine, Plus, RefreshCw, Send, Trash2, Users, X,
+  AlertCircle, ArrowRight, ArrowUpRight, BookOpen, ChevronRight, CircleHelp,
+  History, Library, Lightbulb, LoaderCircle, LockKeyhole, Menu, MessageSquare,
+  PanelLeft, PenLine, Plus, RefreshCw, Send, Trash2, X,
 } from '@lucide/vue'
 import { ask, type Reply } from './api'
+import { featured, groups, type Scenario } from './examples'
 import Answer from './Answer.vue'
 import book from './book.svg'
 
-type HistoryItem = { question: string; answer: Reply }
-const examples = [
-  { label: '套餐与功能', icon: Users, color: 'blue', questions: [
-    '基础版每个班最多能加多少名学生？', '专业版最多能让多少名学生同时开麦？', '机构版试用期有几天，周末也算吗？',
-  ] },
-  { label: '课程管理', icon: CalendarDays, color: 'violet', questions: [
-    '误删的课节可以直接恢复吗？', '如何在网页管理端转交课程？', '排课提交后一直转圈，可以重新排课吗？',
-  ] },
-  { label: '回放与权限', icon: MonitorPlay, color: 'teal', questions: [
-    '转交课程后，新老师能下载历史回放吗？', '在电脑上怎么看回放？能保存多久？', '主讲老师能下载已结束课节的回放吗？',
-  ] },
-  { label: '音视频排查', icon: Mic, color: 'orange', questions: [
-    'Mac 上麦克风是灰色的，怎么处理？', '能听到测试音，听不到老师怎么办？', '同一教室里有回声，怎么处理？',
-  ] },
-]
-const batch = ref(0)
+// 只在本页保存精选入口，手动输入同一句话也按普通提问处理。
+type Query = { question: string; scenario?: Scenario }
+type HistoryItem = Query & { answer: Reply }
 const recent = shallowRef<HistoryItem[]>([])
 const selected = shallowRef<HistoryItem>()
 const question = ref('')
-const submitted = ref('')
+const submitted = shallowRef<Query>()
 const loading = ref(false)
 const error = ref('')
 const ready = ref<boolean>()
 const collapsed = ref(false)
 const menuOpen = ref(false)
 const dialog = ref<HTMLDialogElement>()
+const more = ref<HTMLDialogElement>()
 const editor = ref<HTMLTextAreaElement>()
+const queryHeading = ref<HTMLHeadingElement>()
 const main = ref<HTMLElement>()
-const submittedView = computed(() => !!submitted.value)
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 const limit = ref(1000)
 const length = computed(() => Array.from(question.value).length)
@@ -65,7 +54,7 @@ function clearView() {
   active?.abort()
   active = undefined
   loading.value = false
-  submitted.value = ''
+  submitted.value = undefined
   menuOpen.value = false
   selected.value = undefined
   error.value = ''
@@ -81,10 +70,15 @@ function compose(text = '') {
   })
 }
 
-function revisit(item: HistoryItem) {
+function showQuery(query: Query) {
   clearView()
+  submitted.value = query
+  nextTick(() => queryHeading.value?.focus({ preventScroll: true }))
+}
+
+function revisit(item: HistoryItem) {
+  showQuery(item)
   selected.value = item
-  submitted.value = item.question
 }
 
 function clearHistory() {
@@ -92,12 +86,13 @@ function clearHistory() {
   if (selected.value) compose()
 }
 
-async function submit(text: string) {
+async function submit(text: string, scenario?: Scenario) {
   const query = text.trim()
   if (!query || Array.from(text).length > limit.value || loading.value) return
-  clearView()
+  if (more.value?.open) more.value.close()
   question.value = ''
-  submitted.value = query
+  const prompt = { question: query, scenario }
+  showQuery(prompt)
   loading.value = true
   const request = active = new AbortController()
   const deadline = AbortSignal.timeout(35000)
@@ -105,7 +100,7 @@ async function submit(text: string) {
     const answer = await ask(query, AbortSignal.any([request.signal, deadline]))
     if (active !== request) return
     ready.value = true
-    const item = { question: query, answer }
+    const item = { ...prompt, answer }
     selected.value = item
     const previous = recent.value.filter(entry =>
       entry.answer.kb_version === answer.kb_version && entry.question !== query)
@@ -128,7 +123,7 @@ function handleEnter(event: KeyboardEvent) {
 }
 
 function shortcutKey(event: KeyboardEvent) {
-  if (event.isComposing || dialog.value?.open) return
+  if (event.isComposing || dialog.value?.open || more.value?.open) return
   if (event.key === 'Escape') menuOpen.value = false
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
@@ -189,7 +184,7 @@ onUnmounted(() => {
         <button class="text-button help" @click="dialog?.showModal()"><CircleHelp />使用指南</button>
       </header>
 
-      <section v-if="!submittedView" class="landing">
+      <section v-if="!submitted" class="landing">
         <img class="hero" alt="" :src="book" />
         <h1>云课台知识助手</h1>
         <p class="subtitle">输入客户问题，获取带有原文出处的回复建议</p>
@@ -205,40 +200,71 @@ onUnmounted(() => {
             <button type="submit" class="primary submit" :disabled="invalid">查询答案 <Send /></button>
           </div>
         </form>
-        <div class="suggestions">
+        <section class="suggestions" aria-labelledby="featured-heading">
           <div class="suggestions-heading">
-            <h2><Lightbulb />试试这些问题</h2>
-            <button class="text-button" @click="batch = (batch + 1) % 3"><RefreshCw />换一批</button>
+            <h2 id="featured-heading"><Lightbulb />精选问答体验</h2>
+            <p>点击卡片直接提问，查看回复和原文依据</p>
+            <button class="text-button" aria-haspopup="dialog" @click="more?.showModal()">更多示例<ChevronRight /></button>
           </div>
           <div class="cards">
-            <button v-for="item in examples" :key="item.label" class="sample"
-              @click="submit(item.questions[batch])">
+            <button v-for="item in featured" :key="item.id" class="example"
+              @click="submit(item.question, item.id)">
               <span :class="['tile', item.color]"><component :is="item.icon" /></span>
-              <span><strong>{{ item.label }}</strong>{{ item.questions[batch] }}</span>
-              <ArrowUpRight class="go" />
+              <strong>{{ item.label }}</strong>
+              <ArrowUpRight class="go" aria-hidden="true" />
+              <span class="example-question">
+                <span v-for="(phrase, index) in item.question.split(/(?<=[，。])/)" :key="index">{{ phrase }}</span>
+              </span>
             </button>
           </div>
-        </div>
+        </section>
       </section>
 
       <section v-else class="results">
         <div class="query-heading">
           <h2><MessageSquare />客户问题</h2>
-          <button class="text-button" @click="compose(submitted)"><PenLine />修改问题</button>
+          <button class="text-button" @click="compose(submitted.question)"><PenLine />修改问题</button>
           <button class="soft-button" @click="compose()"><Plus />新提问</button>
         </div>
-        <h1>{{ submitted }}</h1>
+        <h1 ref="queryHeading" tabindex="-1">{{ submitted.question }}</h1>
         <div v-if="loading" class="notice" role="status">
           <LoaderCircle class="spin" /> 正在查询知识库并核对原文…
-          <button class="text-button" @click="compose(submitted)">取消</button>
+          <button class="text-button" @click="compose(submitted.question)">取消</button>
         </div>
         <div v-else-if="error" class="notice" role="alert">
-          <AlertCircle />{{ error }}<button class="soft-button" @click="submit(submitted)"><RefreshCw />重试</button>
+          <AlertCircle />{{ error }}<button class="soft-button" @click="submit(submitted.question, submitted.scenario)"><RefreshCw />重试</button>
         </div>
         <Answer v-else-if="selected" :key="selected.answer.request_id" :answer="selected.answer"
-          @edit="compose(submitted)" />
+          @edit="compose(submitted.question)">
+          <nav v-if="selected?.scenario" class="scenarios" aria-label="继续体验其他问答场景">
+            <span>继续体验其他问答场景</span>
+            <button v-for="item in featured" :key="item.id" :title="item.question"
+              :disabled="item.id === selected.scenario" :aria-current="item.id === selected.scenario"
+              @click="submit(item.question, item.id)">
+              <component :is="item.icon" />{{ item.label }}
+            </button>
+          </nav>
+        </Answer>
       </section>
     </main>
+
+    <dialog ref="more" class="more-examples" aria-labelledby="more-heading" @click.self="more?.close()">
+      <div class="more-content">
+        <div class="guide-heading">
+          <h2 id="more-heading">更多示例</h2>
+          <button class="icon" aria-label="关闭更多示例" @click="more?.close()"><X /></button>
+        </div>
+        <p>选择一个问题，直接查询知识库</p>
+        <div class="example-groups">
+          <section v-for="group in groups" :key="group.label" class="example-group">
+            <h3><span :class="['tile', group.color]"><component :is="group.icon" /></span>{{ group.label }}</h3>
+            <button v-for="text in group.questions" :key="text" @click="submit(text)">
+              {{ text }}<ArrowUpRight class="go" aria-hidden="true" />
+            </button>
+          </section>
+        </div>
+      </div>
+    </dialog>
 
     <dialog ref="dialog" aria-labelledby="guide">
       <div class="guide-heading">
@@ -247,7 +273,7 @@ onUnmounted(() => {
       </div>
       <p>这里使用云课台的模拟手册，仅供体验。提问会发送至阿里云百炼处理，请使用模拟问题，不要输入姓名、电话、账号等真实客户信息。</p>
       <h3>提问</h3>
-      <p>描述角色、套餐、设备或操作步骤，按 Enter 查询。Shift + Enter 换行，{{ shortcut }} 开始新提问。点击示例会直接查询。</p>
+      <p>描述角色、套餐、设备或操作步骤，按 Enter 查询。Shift + Enter 换行，{{ shortcut }} 开始新提问。点击精选卡片直接提问，在回复下方可切换场景。「更多示例」按业务分类列出其他问题。</p>
       <h3>核对与复制</h3>
       <p>点击回复旁的数字查看对应原文。确认条件和例外后再复制。复制时会保留未知项，去掉出处编号和内部提示。</p>
       <h3>补充问题</h3>

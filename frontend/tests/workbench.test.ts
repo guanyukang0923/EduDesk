@@ -6,7 +6,11 @@ import { annotatedLines, type Reply, type Status } from '../src/api'
 
 const writeText = vi.fn()
 const query = vi.fn<typeof fetch>()
+const scenarios = ['单条知识问答', '多条知识综合', '知识不足拒答', '条件推理']
+const scenarioNav = 'nav[aria-label="继续体验其他问答场景"]'
 let app: VueApp
+let requestNumber = 0
+
 function get<T extends HTMLElement = HTMLElement>(selector: string): T {
   const element = document.querySelector<T>(selector)
   if (!element) throw new Error('找不到 ' + selector)
@@ -24,6 +28,17 @@ async function input(value: string) {
   return box
 }
 
+function featuredQuestions() {
+  return [...document.querySelectorAll<HTMLElement>('.example .example-question')].map(el => el.textContent.trim())
+}
+
+function scenarioButtons(current: number) {
+  const buttons = [...get(scenarioNav).querySelectorAll('button')]
+  expect(buttons.map(button => button.textContent.trim())).toEqual(scenarios)
+  expect(buttons.filter(button => button.getAttribute('aria-current') === 'true')).toEqual([buttons[current]])
+  return buttons
+}
+
 function reply(status: Status = 'answered'): Reply {
   const text = '如果资料齐全，可以开始申请。'
   const unknown = '目前还不知道处理时长，需要进一步核实。'
@@ -37,7 +52,7 @@ function reply(status: Status = 'answered'): Reply {
       status: status === 'clarify' ? 'clarify' : 'unknown', reason_code: 'missing_evidence', claims: [] })
   }
   return {
-    request_id: 'request-1', status, copy_text: content[status], kb_version: 'kb-test',
+    request_id: `request-${++requestNumber}`, status, copy_text: content[status], kb_version: 'kb-test',
     diagnostics: { variant: 'A2', elapsed_ms: 1150, retrieval_rounds: 2, generation_calls: 1,
       embedding_tokens: 18, input_tokens: 890, output_tokens: 54, degraded: false,
       supplement_stop: 'resolved', added_evidence: 1 },
@@ -48,7 +63,13 @@ function reply(status: Status = 'answered'): Reply {
     }] : [],
   }
 }
+
+// jsdom 未实现原生对话框的打开和关闭方法。
+HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
+HTMLDialogElement.prototype.close ??= function () { this.open = false }
+
 beforeEach(async () => {
+  requestNumber = 0
   query.mockReset()
   writeText.mockReset()
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
@@ -68,6 +89,109 @@ afterEach(() => {
   app.unmount()
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
+})
+
+describe('示例提问', () => {
+  it('首页固定展示四个场景，切换时只提交对应题目，连点和点击当前场景不会重复提交', async () => {
+    let buttons = [...document.querySelectorAll<HTMLButtonElement>('button.example')]
+    expect(buttons).toHaveLength(4)
+    buttons.forEach((button, index) => expect(button.textContent).toContain(scenarios[index]))
+    expect(get('.landing').textContent).not.toContain('换一批')
+    const questions = featuredQuestions()
+    expect(questions).toHaveLength(4)
+    expect(questions).not.toContain('')
+    expect(new Set(questions).size).toBe(4)
+    expect(query).not.toHaveBeenCalled()
+
+    for (const [index, question] of questions.entries()) {
+      query.mockResolvedValueOnce(Response.json(reply(index === 2 ? 'unknown' : 'answered')))
+      buttons[index].click()
+      buttons[index].click()
+      await nextTick()
+      expect(document.querySelector('.reply')).toBeNull()
+      await vi.waitFor(() => expect(get('.reply')).toBeTruthy())
+      expect(get('.results h1').textContent).toBe(question)
+      expect(document.activeElement).toBe(get('.results h1'))
+      expect(query.mock.calls[index][1]?.body).toBe(JSON.stringify({ question }))
+      buttons = scenarioButtons(index)
+      buttons[index].click()
+      expect(query).toHaveBeenCalledTimes(index + 1)
+    }
+    await click('.new')
+    expect(document.querySelector(scenarioNav)).toBeNull()
+    expect(featuredQuestions()).toEqual(questions)
+  })
+
+  it('更多示例按原四组列出十二道题，选题后关闭弹窗并按普通问题查询', async () => {
+    const featured = featuredQuestions()
+    const more = [...get('.landing').querySelectorAll('button')].find(button => button.textContent.trim() === '更多示例')
+    if (!more) throw new Error('找不到更多示例按钮')
+    more.click()
+    await nextTick()
+    const dialog = get<HTMLDialogElement>('dialog[open]')
+    const groups = [...dialog.querySelectorAll('.example-group')]
+    expect(groups.map(group => group.querySelector('h3')?.textContent?.trim())).toEqual([
+      '套餐与功能', '课程管理', '回放与权限', '音视频排查',
+    ])
+    const buttons = groups.flatMap(group => {
+      const items = [...group.querySelectorAll('button')]
+      expect(items).toHaveLength(3)
+      return items
+    })
+    expect(new Set(buttons.map(item => item.textContent.trim())).size).toBe(12)
+    expect(query).not.toHaveBeenCalled()
+
+    const target = buttons.find(item => featured.includes(item.textContent.trim())) ?? buttons[11]
+    const question = target.textContent.trim()
+    query.mockResolvedValueOnce(Response.json(reply()))
+    target.click()
+    await vi.waitFor(() => expect(get('.reply')).toBeTruthy())
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    expect(document.activeElement).toBe(get('.results h1'))
+    expect(query).toHaveBeenCalledTimes(1)
+    expect(query.mock.calls[0][1]?.body).toBe(JSON.stringify({ question }))
+    expect(document.querySelector(scenarioNav)).toBeNull()
+  })
+
+  it('手动输入与卡片相同的问题不展示场景导航，回看历史时保留各自的入口', async () => {
+    const manual = get('.example-question').textContent.trim()
+    query.mockResolvedValueOnce(Response.json(reply())).mockResolvedValueOnce(Response.json(reply()))
+    await input(manual)
+    await click('.submit')
+    await vi.waitFor(() => expect(get('.reply')).toBeTruthy())
+    expect(document.querySelector(scenarioNav)).toBeNull()
+    await click('.new')
+    await click('.example:nth-child(2)')
+    await vi.waitFor(() => expect(get('.reply')).toBeTruthy())
+    scenarioButtons(1)
+
+    await click('.entry:nth-child(2)')
+    expect(get('.results h1').textContent).toBe(manual)
+    expect(document.querySelector(scenarioNav)).toBeNull()
+    await click('.entry')
+    scenarioButtons(1)
+    expect(query).toHaveBeenCalledTimes(2)
+  })
+
+  it('同题从不同入口重提时只保留最新一条，回看时沿用最后一次入口', async () => {
+    const text = featuredQuestions()[0]
+    for (const fromCard of [true, false, true]) {
+      query.mockResolvedValueOnce(Response.json(reply()))
+      if (fromCard) await click('.example')
+      else {
+        await input(text)
+        await click('.submit')
+      }
+      await vi.waitFor(() => expect(get('.reply')).toBeTruthy())
+      expect(document.querySelectorAll('.entry')).toHaveLength(1)
+      await click('.new')
+      await click('.entry')
+      expect(get('.results h1').textContent).toBe(text)
+      expect(!!document.querySelector(scenarioNav)).toBe(fromCard)
+      await click('.new')
+    }
+    expect(query).toHaveBeenCalledTimes(3)
+  })
 })
 
 describe('工作台提问', () => {
@@ -105,14 +229,11 @@ describe('工作台提问', () => {
     expect(query.mock.calls[0][1]).toMatchObject({ method: 'POST', body: JSON.stringify({ question: '测试问题' }) })
   })
 
-  it('切换示例、查询、点击出处，展示真实原文而非执行 HTML', async () => {
-    const previous = get('.sample').textContent
-    await click('.suggestions-heading button')
-    expect(get('.sample').textContent).not.toEqual(previous)
+  it('查询示例后点击出处，展示真实原文而非执行 HTML', async () => {
     const data = reply()
     data.sources[0].original = '**答复：** <img src="secret">'
     query.mockResolvedValueOnce(Response.json(data))
-    await click('.sample')
+    await click('.example')
     await vi.waitFor(() => expect(get('.reply')).toBeTruthy())
     await click('button.citation')
     expect(get('.sources article.selected').id).toBe('source-E9')
@@ -127,14 +248,14 @@ describe('工作台提问', () => {
     const data = reply()
     data.sources = []
     query.mockResolvedValueOnce(Response.json(data))
-    await click('.sample')
+    await click('.example')
     await vi.waitFor(() => expect(get('[role=alert]').textContent).toContain('引用不完整'))
     expect(document.querySelector('.reply')).toBeNull()
   })
 
   it('区分补查预算不足与服务中断，不展示上游异常原文', async () => {
     query.mockResolvedValueOnce(Response.json({ reason_code: 'budget_exhausted', message: '敏感错误详情' }, { status: 503 }))
-    await click('.sample')
+    await click('.example')
     await vi.waitFor(() => expect(get('[role=alert]').textContent).toContain('拆开'))
     expect(document.body.textContent).not.toContain('敏感错误详情')
     expect(document.querySelector('.reply')).toBeNull()
@@ -143,7 +264,7 @@ describe('工作台提问', () => {
   it('取消后抛弃迟到结果，不允许它覆盖正在展示的答案', async () => {
     let late!: (res: Response) => void
     query.mockReturnValueOnce(new Promise(resolve => late = resolve))
-    await click('.sample')
+    await click('.example')
     const request = query.mock.calls[0][1]
     await click('.notice button')
     expect(request?.signal?.aborted).toBe(true)
@@ -154,23 +275,25 @@ describe('工作台提问', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(get('.badge').textContent).toBe('需要澄清')
     expect(document.querySelectorAll('.entry')).toHaveLength(1)
+    expect(document.querySelector(scenarioNav)).toBeNull()
   })
 
   it('新问题与失败立即撤掉旧回复，支持限流提示与用原问题重试', async () => {
     query.mockResolvedValueOnce(Response.json(reply()))
       .mockResolvedValueOnce(new Response('敏感错误详情', { status: 429 }))
       .mockResolvedValueOnce(Response.json(reply('unknown')))
-    await click('.sample')
+    await click('.example')
     await vi.waitFor(() => expect(get('.reply')).toBeTruthy())
     await click('.new')
     expect(document.querySelector('.reply')).toBeNull()
-    await click('.sample:nth-child(2)')
+    await click('.example:nth-child(2)')
     await vi.waitFor(() => expect(get('[role=alert]').textContent).toContain('频繁'))
     expect(document.body.textContent).not.toContain('敏感错误详情')
     expect(document.querySelector('.reply')).toBeNull()
     await click('[role=alert] button')
     await vi.waitFor(() => expect(get('.badge').textContent).toBe('待核实'))
     expect(query.mock.calls[2][1]?.body).toBe(query.mock.calls[1][1]?.body)
+    scenarioButtons(1)
   })
 
   it('修改问题与历史回看不发起多余请求，允许清空记录', async () => {
@@ -193,11 +316,11 @@ describe('工作台提问', () => {
   it('新查询返回不同知识版本时不允许继续打开旧回复', async () => {
     const newer = { ...reply(), request_id: 'req-new', kb_version: 'kb-new' }
     query.mockResolvedValueOnce(Response.json(reply())).mockResolvedValueOnce(Response.json(newer))
-    await click('.sample')
+    await click('.example')
     await vi.waitFor(() => expect(get('.diagnostics').textContent).toContain('kb-test'))
     const old = get('.entry').textContent
     await click('.new')
-    await click('.sample:nth-child(2)')
+    await click('.example:nth-child(2)')
     await vi.waitFor(() => expect(get('.diagnostics').textContent).toContain('kb-new'))
     expect(document.querySelectorAll('.entry')).toHaveLength(1)
     expect(get('.entry').textContent).not.toEqual(old)
@@ -212,7 +335,7 @@ describe('纯净复制', () => {
     if (kind === '篡改子问结论') data.parts[0].text = '无需申请。'
     if (kind === '添加不匹配的子问编号') data.copy_text = data.copy_text.replace('\n', '\n关于第 3 个问题，')
     query.mockResolvedValueOnce(Response.json(data))
-    await click('.sample')
+    await click('.example')
     await vi.waitFor(() => expect(get('[role=alert]').textContent).toContain('引用不完整'))
     expect(document.querySelector('.reply')).toBeNull()
   })
@@ -258,7 +381,7 @@ describe('纯净复制', () => {
   it.each(['answered', 'partial', 'unknown', 'clarify'] as const)('只复制服务端最终话术，状态 %s', async status => {
     const data = reply(status)
     query.mockResolvedValueOnce(Response.json(data))
-    await click('.sample')
+    await click('.example')
     await vi.waitFor(() => expect(get('.reply')).toBeTruthy())
     if (status === 'unknown') expect(get('.reply .primary').textContent).toContain('复制核实话术')
     if (status === 'clarify' || status === 'unknown') expect(document.querySelector('button.citation')).toBeNull()
@@ -271,7 +394,7 @@ describe('纯净复制', () => {
     const data = reply('partial')
     writeText.mockRejectedValueOnce(new Error('denied'))
     query.mockResolvedValueOnce(Response.json(data))
-    await click('.sample')
+    await click('.example')
     await vi.waitFor(() => expect(get('.reply')).toBeTruthy())
     await click('.reply .primary')
     expect(get<HTMLTextAreaElement>('.manual textarea').value).toBe(data.copy_text)
