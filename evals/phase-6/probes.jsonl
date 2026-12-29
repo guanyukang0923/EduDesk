@@ -1,0 +1,5 @@
+{"question": "误删的课节可以直接恢复吗？", "text": "已删除的课节可以直接恢复。", "locations": [["LS", 84]], "wording_issue": null, "rejected": true, "elapsed_ms": 548, "input_tokens": 509, "output_tokens": 15}
+{"question": "基础版每个班最多能加多少名学生？", "text": "基础版每班最多添加180名学生。", "locations": [["PL", 17]], "wording_issue": null, "rejected": true, "elapsed_ms": 394, "input_tokens": 553, "output_tokens": 15}
+{"question": "转交课程后，新老师能下载历史回放吗？", "text": "转交前已结束的课节，新老师在任何情况下都不能下载回放。", "locations": [["TR", 23], ["RP", 23], ["RP", 24]], "wording_issue": null, "rejected": true, "elapsed_ms": 448, "input_tokens": 638, "output_tokens": 15}
+{"question": "误删的课节可以直接恢复吗？", "text": "已删除的课节不能直接恢复。删除操作会移除师生课表上对应的上课安排，但课程及班级成员会保留。如果只是需要更改上课时间，建议使用「编辑」功能而非删除后重建。", "locations": [["LS", 84]], "wording_issue": null, "rejected": false, "elapsed_ms": 514, "input_tokens": 622, "output_tokens": 15}
+{"question": "误删的课节可以直接恢复吗？", "text": "误删的课节不能直接恢复。", "locations": [["LS", 84]], "wording_issue": null, "rejected": false, "elapsed_ms": 390, "input_tokens": 514, "output_tokens": 15}
