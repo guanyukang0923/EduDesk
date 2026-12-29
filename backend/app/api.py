@@ -7,7 +7,7 @@ import sqlite3
 from collections import deque
 from time import monotonic, perf_counter
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from .models import ModelError
@@ -17,6 +17,7 @@ from .traces import Trace
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+PUBLIC_QUESTION_LIMIT = 300
 
 
 class Limits:
@@ -41,7 +42,8 @@ class Limits:
 
 async def invalid_request(request: Request, exc: Exception) -> JSONResponse:
     # 禁用默认的校验错误输入回显。
-    return JSONResponse(status_code=422, content={"detail": "请提交 1 到 1000 个字符的问题。"})
+    limit = PUBLIC_QUESTION_LIMIT if request.app.state.quota else 1000
+    return JSONResponse(status_code=422, content={"detail": f"请提交 1 到 {limit} 个字符的问题。"})
 
 
 def _error(reason: str) -> tuple[int, str, str]:
@@ -49,6 +51,8 @@ def _error(reason: str) -> tuple[int, str, str]:
         return 422, reason, "问题较多，请分次提问。"
     if reason == "rate_limited":
         return 429, reason, "提问较频繁，请稍后再试。"
+    if reason == "demo_limit":
+        return 429, reason, "本次演示可用提问次数已用完，请联系演示负责人。"
     if reason == "budget_exhausted":
         return 503, reason, "本次查询超出处理上限，请将问题拆开后重试。"
     if reason == "timeout":
@@ -62,6 +66,8 @@ def _error(reason: str) -> tuple[int, str, str]:
 async def ask(body: Ask, request: Request, response: Response) -> Reply:
     start = perf_counter()
     state = request.app.state
+    if state.quota and len(body.question) > PUBLIC_QUESTION_LIMIT:
+        raise HTTPException(422, f"请提交 1 到 {PUBLIC_QUESTION_LIMIT} 个字符的问题。")
     snapshot = state.snapshot
     settings = state.settings
     trace = Trace(
@@ -78,6 +84,9 @@ async def ask(body: Ask, request: Request, response: Response) -> Reply:
         if not state.limits.acquire():
             raise ModelError("rate_limited")
         try:
+            # 存储异常由下方异常边界统一转为 503，不能跳过计数调用模型。
+            if state.quota and not await asyncio.to_thread(state.quota.reserve):
+                raise ModelError("demo_limit")
             async with asyncio.timeout(30):
                 reply = await answer(
                     body.question, snapshot, state.client, trace, stats, variant=state.variant
@@ -93,7 +102,7 @@ async def ask(body: Ask, request: Request, response: Response) -> Reply:
         failure = (
             category
             if re.fullmatch(
-                r"(?:timeout|budget_exhausted|connection_error|access_denied|free_quota_exhausted|not_ready|rate_limited|"
+                r"(?:timeout|budget_exhausted|connection_error|access_denied|free_quota_exhausted|not_ready|rate_limited|demo_limit|"
                 r"upstream_http_\d{3}|too_many_targets|invalid_(?:reference|generation|target|review|response|embedding)|"
                 r"incomplete_(?:generation|targets)|embedding_(?:index|shape)_mismatch)",
                 category,
@@ -126,6 +135,9 @@ async def ask(body: Ask, request: Request, response: Response) -> Reply:
         )
 
     reply.diagnostics.elapsed_ms = elapsed(start)
+    # 避免公开端点被重复请求刷满诊断库。
+    if state.quota and failure in {"rate_limited", "demo_limit", "not_ready"}:
+        return reply
     try:
         await asyncio.to_thread(
             trace.save,

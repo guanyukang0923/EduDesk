@@ -16,6 +16,7 @@ from .knowledge.chunking import PIPELINE, VECTOR_REVISION
 from .knowledge.schemas import KnowledgeError
 from .knowledge.store import load_current
 from .models import ModelClient
+from .quota import DemoQuota
 from .schemas import Variant
 
 logger = logging.getLogger(__name__)
@@ -25,17 +26,22 @@ def create_app(
     *,
     env_file: Path | None = ENV_FILE,
     knowledge_root: Path = KNOWLEDGE_ROOT,
-    trace_path: Path = ENV_FILE.parent / "runtime" / "traces.sqlite3",
+    trace_path: Path | None = None,
     variant: Variant = "A1",
     client_factory: Callable[[Settings], ModelClient] = ModelClient,
 ) -> FastAPI:
+    public = os.environ.get("EDUDESK_PUBLIC") == "1"
+    runtime = Path(os.environ.get("EDUDESK_RUNTIME_DIR") or ENV_FILE.parent / "runtime")
+    trace_path = trace_path or runtime / "traces.sqlite3"
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.snapshot = None
         app.state.client = None
         app.state.trace_path = trace_path
         app.state.variant = variant
-        app.state.limits = Limits()
+        app.state.limits = Limits(concurrency=2, per_minute=10) if public else Limits()
+        app.state.quota = DemoQuota.from_env(trace_path.parent) if public else None
         try:
             settings = load_settings(env_file)
             app.state.settings = settings
@@ -62,7 +68,9 @@ def create_app(
             if app.state.client:
                 await app.state.client.close()
 
-    app = FastAPI(title="EduDesk", lifespan=lifespan)
+    app = FastAPI(
+        title="EduDesk", lifespan=lifespan, openapi_url=None if public else "/openapi.json"
+    )
 
     app.include_router(router)
     app.add_exception_handler(RequestValidationError, invalid_request)
