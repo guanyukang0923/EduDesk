@@ -101,7 +101,8 @@ def check_dependencies(
                 guide_doc=gate_row.section.doc_id if gate_row else "",
             )
 
-        reason = "verified"
+        # 上游条件已补齐，仍不代表这项本身已有可发布证据。
+        reason = "verified" if item.reason == "ok" and item.rows else item.reason
         if report and report.missing and not final:
             # 权限与身份共用一次补查，后端规则可独立完成，不要求额外的生成调用。
             pending[i] = GapRequest(i, "policy", locations=report.missing)
@@ -128,6 +129,17 @@ def check_dependencies(
             reason = report.decision.reason
             results[i] = Decision(i, reason)
             pending.pop(i, None)
+        elif (
+            gate_row
+            and not parents
+            and gate_row.text.startswith("适用人员：")
+            and len(item.rows) > 1
+            and all(r.section.section_id == gate_row.section.section_id for r in item.rows)
+        ):
+            # 同节列出的适用人员与操作规则可以成组展示。仅保留原文，
+            # 不采信草稿中的授权判断，也不让资格清单单独证明操作。
+            results[i] = _conditional(item, gate_row)
+            reason = "conditional_only"
         elif (asking and (report or gates)) or len(gates) > 1:
             results[i] = Decision(i, "incomplete_chain", gap="condition")
             reason = "unproven_permission"

@@ -19,9 +19,25 @@ def split_questions(text: str) -> dict[int, str]:
     return _split(text, _INTERROGATIVE, _BOUNDARY)
 
 
-def split_targets(text: str) -> dict[int, str]:
+def split_targets(text: str, *, merge_statements: bool = False) -> dict[int, str]:
     """A1 保留原句与标点。并列的代查请求和疑问分别编号，条件前缀随首问保留。"""
-    return _split(text, _TARGET, _BOUNDARY + r"|(?=顺便)")
+    parts = _split(text, _TARGET, _BOUNDARY + r"|(?=顺便)")
+    if not merge_statements:
+        return parts
+    # “操作了几项。”中的不定数可能使情境被误拆成前置子问。保留真正的数量提问。
+    merged = []
+    prefix = ""
+    for i, part in parts.items():
+        if (
+            i < len(parts)
+            and part.endswith("。")
+            and not _TARGET.search(part.replace("了几", "了"))
+        ):
+            prefix += part
+        else:
+            merged.append(prefix + part)
+            prefix = ""
+    return dict(enumerate(merged, 1))
 
 
 def _split(text: str, intent: re.Pattern[str], boundary: str) -> dict[int, str]:

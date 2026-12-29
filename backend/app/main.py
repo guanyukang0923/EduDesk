@@ -104,7 +104,7 @@ def configured_variant() -> Variant:
     requested = os.environ.get("EDUDESK_VARIANT")
     if requested == "A2":
         return "A2"
-    if requested == "A4" and os.environ.get("EDUDESK_PUBLIC") != "1":
+    if requested == "A4":
         return "A4"
     return "A1"
 

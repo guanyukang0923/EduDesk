@@ -182,3 +182,59 @@ async def test_conditional_operation_keeps_necessary_warnings(kb):
         trace=Trace("version", "fake", "fake", "answer_v5"),
     )
     assert [c.text for c in items[1].claims] == [row.text, warning.text]
+
+
+@pytest.mark.parametrize(
+    "question,lines,status",
+    [
+        ("持有这门课的排课权限，没开始的课节我能单独改期吗？", (62, 64, 66), "answered"),
+        ("持有这门课的排课权限，没开始的课节我能单独改期吗？", (62,), "unknown"),
+        ("我能自己删除这节课吗？", (62, 72), "unknown"),
+        ("帮我确认一下我的账号现在有没有排课权限？", (62, 64, 66), "unknown"),
+    ],
+)
+async def test_eligibility_is_a_condition_not_an_account_grant(
+    kb, mock_embedder, monkeypatch, question, lines, status
+):
+    found = tuple(hits(kb, ("LS", 62), ("LS", 72)))
+    result = SearchResult(found, ModelResult(None, 1, 3), {})
+    monkeypatch.setattr("backend.app.rag.pipeline.retrieve", AsyncMock(return_value=result))
+    refs = [k for k, row in make_book(kb, found).rows.items() if row.line in lines]
+    draft = ReasonedDraft(
+        target=1,
+        kind="direct",
+        gap="none",
+        claims=[{"text": "所有人都能操作，您的账号已获授权。", "refs": refs}],
+    )
+    mock_embedder.generate_json = AsyncMock(
+        return_value=ModelResult(ReasonedPlan(choices=[draft]), 1, 4, 2)
+    )
+    trace = Trace(kb.manifest.kb_version, "fake", "fake", "answer_v5")
+    reply = await answer(question, kb, mock_embedder, trace, Diagnostics(), variant="A4")
+    assert reply.status == status
+    assert "所有人" not in reply.copy_text and "已获授权" not in reply.copy_text
+    if status == "answered":
+        assert [s.line for s in reply.sources] == list(lines)
+        assert "持有该课程排课权限的教务人员" in reply.copy_text
+        assert "单独改期" in reply.copy_text and "仅此课节" in reply.copy_text
+        assert all(c.mode == "original" for c in reply.parts[0].claims)
+
+
+async def test_missing_dependent_answer_is_not_verified(kb, monkeypatch, mock_embedder):
+    found = tuple(hits(kb, ("RP", 14), ("RP", 23)))
+    result = SearchResult(found, ModelResult(None, 1, 3), {})
+    monkeypatch.setattr("backend.app.rag.pipeline.retrieve", AsyncMock(return_value=result))
+    choices = [
+        ReasonedDraft(target=1, kind="unknown", gap="rule"),
+        ReasonedDraft(target=2, kind="unknown", gap="condition", depends_on=[1]),
+    ]
+    mock_embedder.generate_json = AsyncMock(
+        return_value=ModelResult(ReasonedPlan(choices=choices), 1, 4, 2)
+    )
+    trace = Trace(kb.manifest.kb_version, "fake", "fake", "answer_v5")
+    reply = await answer(QUESTION, kb, mock_embedder, trace, Diagnostics(), variant="A4")
+    assert reply.status == "partial" and reply.parts[1].reason_code == "missing_evidence"
+    assert reply.diagnostics.supplement_stop == "still_insufficient"
+    assert reply.diagnostics.generation_calls == reply.diagnostics.embedding_calls == 1
+    checks = [json.loads(raw) for k, _, raw in trace._stages if k == "dependencies"]
+    assert checks[-1]["items"][0]["reason"] == "missing_evidence"

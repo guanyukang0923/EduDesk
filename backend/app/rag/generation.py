@@ -24,7 +24,7 @@ PROMPTS = {
     "A1": "answer_v2_4",
     "A2": "answer_v3",
     "A3": "answer_v4",
-    "A4": "answer_v5",
+    "A4": "answer_v5_1",
 }
 _DIRECTORY = Path(__file__).parents[1] / "prompts"
 INSTRUCTIONS = {
@@ -63,7 +63,7 @@ async def select(
         version, instruction, schema = {
             "A2": ("answer_followup", FOLLOWUP, DraftPlan),
             "A3": ("answer_v4_followup", NATURAL_FOLLOWUP, DraftPlan),
-            "A4": ("answer_v5_followup", REASONED_FOLLOWUP, ReasonedPlan),
+            "A4": ("answer_v5_1_followup", REASONED_FOLLOWUP, ReasonedPlan),
         }[stats.variant]
         limit = followup.final_output
         followup.check_generation(stats, payload, instruction)

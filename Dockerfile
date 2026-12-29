@@ -4,7 +4,7 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     OPENBLAS_NUM_THREADS=1 \
-    EDUDESK_VARIANT=A2 \
+    EDUDESK_VARIANT=A4 \
     EDUDESK_PUBLIC=1 \
     EDUDESK_RUNTIME_DIR=/mnt/workspace/edudesk \
     HOME=/app/runtime
@@ -23,7 +23,7 @@ COPY artifacts/knowledge/ ./artifacts/knowledge/
 USER 1000:1000
 # Offline build smoke test. Do not load provider settings or call models.
 RUN test -w /app/runtime && test -f frontend/dist/index.html \
-    && python -c "from backend.app.main import app, load_current, KNOWLEDGE_ROOT; load_current(KNOWLEDGE_ROOT)"
+    && python -c "from backend.app.main import app, configured_variant, load_current, KNOWLEDGE_ROOT; assert configured_variant() == 'A4' and app.openapi_url is None; load_current(KNOWLEDGE_ROOT)"
 
 EXPOSE 7860
 CMD ["python", "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "7860", "--workers", "1", "--no-access-log"]

@@ -37,7 +37,11 @@ async def answer(
     budget = Budget()
     as_of = datetime.now(timezone(timedelta(hours=8))).date()
     stats.variant = variant
-    targets = split_targets(question) if variant != "A0" else split_questions(question)
+    targets = (
+        split_questions(question)
+        if variant == "A0"
+        else split_targets(question, merge_statements=variant == "A4")
+    )
     search = {i: redact(q) for i, q in targets.items() if variant != "A0" or not account_query(q)}
     decisions = {i: Decision(i, "account_required") for i in targets if i not in search}
     trace.stage(

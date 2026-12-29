@@ -68,6 +68,8 @@ def test_clean_reproducible_public_package(project, tmp_path):
     }
     deps = (package / "requirements.lock").read_text()
     assert "httpx2==" in deps and "pytest==" not in deps and "ruff==" not in deps
+    dockerfile = (package / "Dockerfile").read_text()
+    assert "EDUDESK_VARIANT=A4" in dockerfile and "EDUDESK_PUBLIC=1" in dockerfile
     with pytest.raises(FileExistsError):
         export(package, root=project)
 
@@ -81,7 +83,8 @@ def test_clean_reproducible_public_package(project, tmp_path):
 from fastapi.testclient import TestClient
 from backend.app.main import app
 with TestClient(app) as client:
-    assert app.state.variant == "A2" and app.state.quota is not None
+    assert app.state.variant == "A4" and app.state.quota.limit == 100
+    assert client.get("/readyz").json() == {"status": "ready", "question_limit": 300}
     assert client.get("/readyz").status_code == client.get("/").status_code == 200
     assert client.get("/assets/a-b.js").text == "console.log(1)"
     assert client.get("/openapi.json").status_code == 404
@@ -90,7 +93,7 @@ with TestClient(app) as client:
         ],
         env={
             "EDUDESK_PUBLIC": "1",
-            "EDUDESK_VARIANT": "A2",
+            "EDUDESK_VARIANT": "A4",
             "DASHSCOPE_API_KEY": "test-only",
             "LLM_MODEL": "test-only",
             "LLM_BASE_URL": "https://example.invalid/v1",

@@ -19,7 +19,7 @@ from backend.app.rag.evidence import make_book
 from backend.app.rag.gaps import diagnose
 from backend.app.rag.generation import INSTRUCTIONS, REASONED_FOLLOWUP, select
 from backend.app.rag.pipeline import answer
-from backend.app.rag.questions import split_context
+from backend.app.rag.questions import split_context, split_targets
 from backend.app.rag.retrieval import Hit, SearchResult
 from backend.app.schemas import Capacity, Diagnostics, ReasonedDraft, ReasonedPlan, SearchPlan
 from backend.app.traces import Trace
@@ -207,7 +207,7 @@ async def test_proposal_requires_claim_reference_even_on_followup(kb, mock_embed
         assert mock_embedder.generate_json.await_args.args[0] == REASONED_FOLLOWUP
 
 
-def test_non_positive_contract_and_local_switch(monkeypatch):
+def test_non_positive_contract_and_context():
     for bad in [True, "1.0", "01", 0]:
         with pytest.raises(ValidationError):
             ReasonedDraft(target=bad, kind="unknown", gap="rule")
@@ -218,8 +218,32 @@ def test_non_positive_contract_and_local_switch(monkeypatch):
         "context": ["事先说明。", "甲已完结，"],
         "ask": "乙呢？",
     }
-    monkeypatch.setenv("EDUDESK_VARIANT", "A4")
-    monkeypatch.delenv("EDUDESK_PUBLIC", raising=False)
-    assert configured_variant() == "A4"
-    monkeypatch.setenv("EDUDESK_PUBLIC", "1")
-    assert configured_variant() != "A4"
+
+
+def test_indefinite_quantifier_preserves_context_without_swallowing_questions():
+    q = "我勾选了几份附件。重新打开时还保留吗？最多能选几份？"
+    assert len(split_targets(q)) == 3
+    assert split_targets(q, merge_statements=True) == {
+        1: "我勾选了几份附件。重新打开时还保留吗？",
+        2: "最多能选几份？",
+    }
+    assert len(split_targets("我选了几份？能修改吗？", merge_statements=True)) == 2
+
+
+async def test_lost_uncertainty_falls_back_to_the_cited_condition(kb):
+    source = "弱网时，附件可能被暂停上传。"
+    item = validate(kb, "弱网时会怎样？", draft("弱网时附件会被暂停上传。"), source)
+    assert item.claims[0].mode == "original" and item.claims[0].text == source
+
+
+@pytest.mark.parametrize("public", ["0", "1"])
+@pytest.mark.parametrize(
+    "requested, expected", [(None, "A1"), ("A2", "A2"), ("A4", "A4"), ("invalid", "A1")]
+)
+def test_version_switch_and_rollback(monkeypatch, public, requested, expected):
+    monkeypatch.setenv("EDUDESK_PUBLIC", public)
+    if requested is None:
+        monkeypatch.delenv("EDUDESK_VARIANT", raising=False)
+    else:
+        monkeypatch.setenv("EDUDESK_VARIANT", requested)
+    assert configured_variant() == expected

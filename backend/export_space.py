@@ -99,8 +99,14 @@ def export(output: Path, *, root: Path = ROOT) -> str:
             raise KnowledgeError("知识包在导出期间发生变化")
         # 子进程仅使用发布目录和已安装依赖。缺少模块或提示词时在上传前中止。
         subprocess.run(
-            [sys.executable, "-BEs", "-c", "from backend.app.main import app"],
-            env={"EDUDESK_PUBLIC": "1", "EDUDESK_VARIANT": "A2"},
+            [
+                sys.executable,
+                "-BEs",
+                "-c",
+                "from backend.app.main import app, configured_variant; "
+                "assert configured_variant() == 'A4' and app.openapi_url is None",
+            ],
+            env={"EDUDESK_PUBLIC": "1", "EDUDESK_VARIANT": "A4"},
             cwd=package,
             check=True,
         )

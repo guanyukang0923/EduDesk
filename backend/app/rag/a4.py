@@ -261,4 +261,24 @@ def validate_proposal(question: str, book: Book, proposal: Draft, decision: Deci
         source = "。".join(book.rows[k].text for k in claim.refs)
         if _wrong_scope(q, claim.text, source):
             return _withhold(decision, "quantity_scope")
+        # 可能性被改成确定性时，保留原文中的限定，不把推测写成事实。
+        if (
+            "可能" in source
+            and "可能" not in claim.text
+            and re.search(r"仍会|总会|必然|一定|必定|肯定|会被", claim.text)
+        ):
+            issue = FallbackDetail(
+                target=proposal.target,
+                ref=claim.refs[0],
+                reason="unsupported_wording",
+                protected=True,
+            )
+            return replace(
+                decision,
+                fallback="unsupported_edit",
+                issues=(issue,),
+                claims=tuple(
+                    Claim(text=r.text, refs=[r.id], mode="original") for r in decision.rows
+                ),
+            )
     return decision
