@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="264" viewBox="0 0 720 264" role="img" aria-labelledby="title desc">
+  <title id="title">云课台批量排课预览示意</title>
+  <desc id="desc">周三三节数学课中，两行可创建并已勾选。中间一行提示教师冲突，未勾选。</desc>
+  <rect x="1" y="1" width="718" height="262" rx="12" fill="#fff" stroke="#ced9e5"/>
+  <rect x="20" y="56" width="680" height="34" rx="4" fill="#eef3fa"/>
+  <path d="M20 128H700M20 166H700M20 204H700" stroke="#e4e9ef"/>
+  <g font-family="system-ui, sans-serif" font-size="15" fill="#24344d">
+    <text x="26" y="36" font-size="19" font-weight="600">批量排课预览</text>
+    <text x="600" y="35" fill="#546783">示意数据</text>
+    <g fill="#425673">
+      <text x="68" y="79">课节</text>
+      <text x="228" y="79">上课时间</text>
+      <text x="440" y="79">授课教师</text>
+      <text x="560" y="79">预览状态</text>
+    </g>
+    <rect x="30" y="101" width="16" height="16" rx="3" fill="#2158b0"/>
+    <path d="m34 109 3 3 6-7" fill="none" stroke="#fff" stroke-width="2"/>
+    <text x="68" y="114">数学强化 01</text>
+    <text x="228" y="114">09/02 周三 18:00</text>
+    <text x="440" y="114">陈老师</text>
+    <text x="560" y="114" fill="#14664e">可创建</text>
+    <rect x="30" y="139" width="16" height="16" rx="3" fill="#fff" stroke="#8393a9"/>
+    <text x="68" y="152">数学强化 02</text>
+    <text x="228" y="152">09/09 周三 18:00</text>
+    <text x="440" y="152">陈老师</text>
+    <text x="560" y="152" fill="#a44318">教师冲突</text>
+    <rect x="30" y="177" width="16" height="16" rx="3" fill="#2158b0"/>
+    <path d="m34 185 3 3 6-7" fill="none" stroke="#fff" stroke-width="2"/>
+    <text x="68" y="190">数学强化 03</text>
+    <text x="228" y="190">09/16 周三 18:00</text>
+    <text x="440" y="190">陈老师</text>
+    <text x="560" y="190" fill="#14664e">可创建</text>
+    <text x="26" y="239">本次将创建 2 个课节</text>
+    <rect x="568" y="216" width="128" height="36" rx="7" fill="#2158b0"/>
+    <text x="632" y="239" text-anchor="middle" fill="#fff">确认创建</text>
+  </g>
+</svg>
