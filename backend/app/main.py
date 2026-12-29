@@ -1,12 +1,14 @@
 """启动时一次性加载知识快照。探针不调用模型或其他外部服务。"""
 
 import logging
+import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.staticfiles import StaticFiles
 
 from .api import Limits, invalid_request, router
 from .config import ENV_FILE, KNOWLEDGE_ROOT, ConfigurationError, Settings, load_settings
@@ -76,7 +78,12 @@ def create_app(
             return {"status": "not_ready"}
         return {"status": "ready"}
 
+    # 编译前仍可独立运行 API。路由在静态目录之前注册，不暴露项目根目录。
+    dist = ENV_FILE.parent / "frontend" / "dist"
+    if (dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=dist, html=True), name="workbench")
     return app
 
 
-app = create_app()
+# 默认保留 A1 对照。仅服务启动者可选择实验版本，客户端不能指定。
+app = create_app(variant="A2" if os.environ.get("EDUDESK_VARIANT") == "A2" else "A1")

@@ -186,13 +186,22 @@ def _needs_operation(question: str, evidence: Decision, terms: tuple[str, ...]) 
     return not any(word in row.text.casefold() for word in words for row in evidence.rows)
 
 
-def assess(snapshot: Snapshot, book: Book, question: str, draft: Draft) -> Decision:
+def assess(
+    snapshot: Snapshot, book: Book, question: str, draft: Draft, *, policy_checked: bool = False
+) -> Decision:
     choice = draft.selection()
     if any(ref not in book.rows for ref in (*choice.refs, *draft.guide_refs)):
         raise ModelError("invalid_reference")
     if choice.kind == "account" or clearly_personal(question):
         return _guide(question, draft, book, snapshot.manifest.terms)
-    evidence = validate(snapshot, book, question, choice, cautions=bool(_METHOD.search(question)))
+    evidence = validate(
+        snapshot,
+        book,
+        question,
+        choice,
+        cautions=bool(_METHOD.search(question)),
+        policy_checked=policy_checked,
+    )
     if evidence.reason == "clarify" and evidence.gap == "symptom" and not _AUDIO.search(question):
         # 模型把通用故障标作 symptom 时，不向没有提及音频的用户追问听音方向。
         return replace(evidence, gap="operation")

@@ -126,7 +126,13 @@ def _with_context(choice: Choice, book: Book, *, cautions: bool) -> tuple[Eviden
 
 
 def validate(
-    snapshot: Snapshot, book: Book, question: str, choice: Choice, *, cautions: bool = False
+    snapshot: Snapshot,
+    book: Book,
+    question: str,
+    choice: Choice,
+    *,
+    cautions: bool = False,
+    policy_checked: bool = False,
 ) -> Decision:
     target = choice.target
     if any(k not in book.rows for k in choice.refs):
@@ -137,7 +143,11 @@ def validate(
         )
         return Decision(target, reason, gap=choice.gap)
 
-    policy = check_policy(snapshot, question, {r.location for r in book.rows.values()})
+    policy = (
+        None
+        if policy_checked
+        else check_policy(snapshot, question, {r.location for r in book.rows.values()})
+    )
     if policy is not None:
         index = {r.location: r for r in book.rows.values()}
         rows = tuple(index[location] for location in policy.lines)

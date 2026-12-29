@@ -49,6 +49,8 @@ def _error(reason: str) -> tuple[int, str, str]:
         return 422, reason, "问题较多，请分次提问。"
     if reason == "rate_limited":
         return 429, reason, "提问较频繁，请稍后再试。"
+    if reason == "budget_exhausted":
+        return 503, reason, "本次查询超出处理上限，请将问题拆开后重试。"
     if reason == "timeout":
         return 504, reason, "查询超时，请重试。"
     if reason.startswith(("invalid_", "incomplete_", "embedding_")):
@@ -86,10 +88,12 @@ async def ask(body: Ask, request: Request, response: Response) -> Reply:
         failure = "timeout"
     except ModelError as error:
         category = str(error)
+        if error.schema_issue:
+            trace.stage("schema", 0, issue=error.schema_issue)
         failure = (
             category
             if re.fullmatch(
-                r"(?:timeout|connection_error|access_denied|free_quota_exhausted|not_ready|rate_limited|"
+                r"(?:timeout|budget_exhausted|connection_error|access_denied|free_quota_exhausted|not_ready|rate_limited|"
                 r"upstream_http_\d{3}|too_many_targets|invalid_(?:reference|generation|target|review|response|embedding)|"
                 r"incomplete_(?:generation|targets)|embedding_(?:index|shape)_mismatch)",
                 category,
@@ -102,6 +106,8 @@ async def ask(body: Ask, request: Request, response: Response) -> Reply:
         failure = "internal_error"
 
     if failure is not None:
+        if stats.retrieval_rounds == 2:
+            stats.supplement_stop = "error"
         response.status_code, code, message = _error(failure)
         trace.stage(
             "error",

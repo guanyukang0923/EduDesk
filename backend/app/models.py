@@ -16,6 +16,31 @@ from .config import Settings
 class ModelError(Exception):
     """对外只提供稳定的错误分类，不转发上游响应或密钥。"""
 
+    schema_issue: str | None = None
+
+
+def _invalid_generation(error: ValidationError) -> ModelError:
+    # Pydantic 的 loc 可能含模型输出的任意字段名。只记录固定字段以及错误种类。
+    issue = error.errors(include_input=False, include_context=False, include_url=False)[0]
+    known = {
+        "choices",
+        "kind",
+        "target",
+        "gap",
+        "text",
+        "refs",
+        "claims",
+        "topic",
+        "guide_refs",
+        "lookup",
+        "anchors",
+        "terms",
+    }
+    path = [key for key in issue["loc"] if key in known]
+    result = ModelError("invalid_generation")
+    result.schema_issue = ".".join(path + [issue["type"]])
+    return result
+
 
 @dataclass(frozen=True)
 class ModelResult[T]:
@@ -123,7 +148,9 @@ class ModelClient:
             if choice.finish_reason != "stop" or not choice.message.content:
                 raise ModelError("incomplete_generation")
             data = schema.model_validate_json(choice.message.content, strict=True)
-        except (AttributeError, TypeError, ValidationError):
+        except ValidationError as error:
+            raise _invalid_generation(error) from None
+        except (AttributeError, TypeError):
             raise ModelError("invalid_generation") from None
         return ModelResult(
             data,

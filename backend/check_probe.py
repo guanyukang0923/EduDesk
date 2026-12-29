@@ -73,7 +73,9 @@ def record(case: Case, reply: Reply, http: int, model: str) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--live", type=Path, metavar="OUTPUT", help="调用真实模型，可能计费")
-    output = parser.parse_args(argv).live
+    parser.add_argument("--variant", choices=("A1", "A2"), default="A1")
+    args = parser.parse_args(argv)
+    output = args.live
     try:
         version, probes = load_probe()
     except (OSError, ValueError):
@@ -84,17 +86,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"离线校验通过，probe 共 {len(probes)} 题，知识版本 {version}。未发起问答。")
         return 0
 
-    with TestClient(create_app()) as client:
+    with TestClient(create_app() if args.variant == "A1" else create_app(variant="A2")) as client:
         state = client.app.state
         snapshot = state.snapshot
         if (
-            state.variant != "A1"
+            state.variant != args.variant
             or not snapshot
             or not snapshot.sections
             or not all(s.simulated for s in snapshot.sections)
             or snapshot.manifest.kb_version != version
         ):
-            print("需要 A1 和版本匹配的模拟知识包，未发起问答。")
+            print(f"需要 {args.variant} 和版本匹配的模拟知识包，未发起问答。")
             return 1
         output.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -110,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
                 except ValueError:
                     print("响应格式异常，本轮中止。")
                     return 1
-                if reply.kb_version != version or reply.diagnostics.variant != "A1":
+                if reply.kb_version != version or reply.diagnostics.variant != args.variant:
                     print("响应版本异常，本轮中止。")
                     return 1
                 row = record(case, reply, response.status_code, state.settings.llm_model)

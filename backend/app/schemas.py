@@ -13,7 +13,7 @@ class Ask(Contract):
     question: str = Field(min_length=1, max_length=1000, strict=True)
 
 
-type Variant = Literal["A0", "A1"]
+type Variant = Literal["A0", "A1", "A2"]
 type Ref = Annotated[str, Field(pattern=r"^E[1-9]\d{0,3}$")]
 type Kind = Literal["direct", "steps", "combine", "unknown", "conflict", "account", "clarify"]
 type Gap = Literal[
@@ -83,6 +83,23 @@ class DraftPlan(Contract):
     choices: list[Draft] = Field(min_length=1, max_length=32)
 
 
+class Lookup(Contract):
+    """仅供首轮提出线索，不具备发布权限。"""
+
+    anchors: list[Ref] = Field(default_factory=list, max_length=3)
+    terms: list[Annotated[str, Field(min_length=1, max_length=20)]] = Field(
+        default_factory=list, max_length=6, repr=False
+    )
+
+
+class SearchDraft(Draft):
+    lookup: Lookup | None = None
+
+
+class SearchPlan(Contract):
+    choices: list[SearchDraft] = Field(min_length=1, max_length=32)
+
+
 class Claim(Contract):
     text: str
     refs: list[Ref] = Field(min_length=1)
@@ -141,6 +158,8 @@ class Diagnostics(Contract):
     embedding_ms: int | None = None
     generation_ms: int | None = None
     degraded: bool = False
+    supplement_stop: str | None = None
+    added_evidence: int = 0
 
 
 class Reply(Contract):

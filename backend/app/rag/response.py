@@ -115,7 +115,7 @@ def _mark_shared(group: list[Part]) -> None:
 
 
 def render(request_id: str, version: str, items: list[Decision], diagnostics: Diagnostics) -> Reply:
-    natural = diagnostics.variant == "A1"
+    natural = diagnostics.variant != "A0"
     parts = [_part(item, natural=natural) for item in items]
     sources = {}
     lines = {}

@@ -1,58 +1,27 @@
-"""方案 A。每次独占快照和调用计数，最多一次查询向量化和一次结构化选择。"""
+"""A0 与 A1 保持单轮。A2 在同一快照内最多追加一次受控补查。"""
 
-import json
 from copy import deepcopy
-from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from time import perf_counter
 
 from ..knowledge.store import Snapshot
 from ..models import ModelClient, ModelError
-from ..schemas import Diagnostics, Draft, DraftPlan, Plan, Reply, Variant
+from ..schemas import Diagnostics, Draft, Reply, Variant
 from ..traces import Trace
+from .budget import Budget, count_embedding
 from .drafting import assess
-from .evidence import Book, make_book
+from .evidence import make_book
+from .followup import resolve
+from .generation import PROMPTS as PROMPTS
+from .generation import select
 from .questions import account_query, redact, scoped_question, split_questions, split_targets
 from .response import render
 from .retrieval import retrieve
 from .validation import Decision, SemanticReviewer, validate
 
-PROMPTS = {"A0": "answer_v1", "A1": "answer_v2_4"}
-INSTRUCTIONS = {
-    key: (Path(__file__).parents[1] / "prompts" / f"{version}.md").read_text("utf-8")
-    for key, version in PROMPTS.items()
-}
-
 
 def elapsed(start: float) -> int:
     return round((perf_counter() - start) * 1000)
-
-
-async def _select(
-    client: ModelClient, targets: dict[int, str], book: Book, stats: Diagnostics, trace: Trace
-) -> Plan | DraftPlan:
-    payload = json.dumps({"targets": targets, "evidence": book.prompt_rows()}, ensure_ascii=False)
-    stats.generation_calls += 1
-    schema = DraftPlan if stats.variant == "A1" else Plan
-    result = await client.generate_json(
-        INSTRUCTIONS[stats.variant],
-        payload,
-        schema,
-        max_tokens=2048 if stats.variant == "A1" else 1536,
-    )
-    stats.input_tokens = result.input_tokens
-    stats.output_tokens = result.output_tokens
-    stats.generation_ms = result.elapsed_ms
-    trace.stage(
-        "generation",
-        result.elapsed_ms,
-        input_tokens=result.input_tokens,
-        output_tokens=result.output_tokens,
-        # 只记录允许字段。草稿、客户文本和引用原文都不可落库。
-        choices=[
-            (c.selection() if isinstance(c, Draft) else c).model_dump() for c in result.data.choices
-        ],
-    )
-    return result.data
 
 
 async def answer(
@@ -65,9 +34,11 @@ async def answer(
     reviewer: SemanticReviewer | None = None,
     variant: Variant = "A0",
 ) -> Reply:
+    budget = Budget()
+    as_of = datetime.now(timezone(timedelta(hours=8))).date()
     stats.variant = variant
-    targets = split_targets(question) if variant == "A1" else split_questions(question)
-    search = {i: redact(q) for i, q in targets.items() if variant == "A1" or not account_query(q)}
+    targets = split_targets(question) if variant != "A0" else split_questions(question)
+    search = {i: redact(q) for i, q in targets.items() if variant != "A0" or not account_query(q)}
     decisions = {i: Decision(i, "account_required") for i in targets if i not in search}
     trace.stage(
         "routing", 0, variant=variant, targets=len(targets), account_targets=list(decisions)
@@ -76,9 +47,8 @@ async def answer(
         start = perf_counter()
         stats.retrieval_rounds += 1
         stats.embedding_calls += 1
-        result = await retrieve(snapshot, " ".join(search.values()), client)
-        stats.embedding_ms = result.embedding.elapsed_ms
-        stats.embedding_tokens = result.embedding.input_tokens
+        result = await retrieve(snapshot, " ".join(search.values()), client, as_of=as_of)
+        count_embedding(stats, result.embedding)
         trace.stage(
             "retrieval",
             elapsed(start),
@@ -92,16 +62,32 @@ async def answer(
             "evidence", elapsed(start), locations={k: r.location for k, r in book.rows.items()}
         )
         if book.rows:
-            plan = await _select(client, search, book, stats, trace)
+            choices = await select(client, search, book, stats, trace)
+            scopes = {
+                i: scoped_question(targets if variant != "A0" else search, i) for i in choices
+            }
             start = perf_counter()
-            for choice in plan.choices:
-                if choice.target not in search or choice.target in decisions:
-                    raise ModelError("invalid_target")
-                scoped = scoped_question(targets if variant == "A1" else search, choice.target)
-                if isinstance(choice, Draft):
-                    decisions[choice.target] = assess(snapshot, book, scoped, choice)
-                else:
-                    decisions[choice.target] = validate(snapshot, book, scoped, choice)
+            if variant == "A2":
+                resolved, book = await resolve(
+                    snapshot,
+                    client,
+                    book,
+                    scopes,
+                    choices,
+                    pool=tuple(row["chunk_id"] for row in result.diagnostics.get("rrf", ())),
+                    as_of=as_of,
+                    budget=budget,
+                    stats=stats,
+                    trace=trace,
+                )
+                decisions.update(resolved)
+                start = perf_counter()
+            else:
+                for i, choice in choices.items():
+                    if isinstance(choice, Draft):
+                        decisions[i] = assess(snapshot, book, scopes[i], choice)
+                    else:
+                        decisions[i] = validate(snapshot, book, scopes[i], choice)
             stats.fallback_count = sum(d.fallback is not None for d in decisions.values())
             stats.fallbacks = [issue for d in decisions.values() for issue in d.issues]
             if decisions.keys() != targets.keys():
@@ -123,7 +109,7 @@ async def answer(
                     for d in decisions.values()
                 ],
             )
-            if reviewer is not None:
+            if reviewer is not None and variant != "A2":
                 accepted = tuple(d for d in decisions.values() if d.rows and d.reason == "ok")
                 if accepted:
                     start = perf_counter()
@@ -150,6 +136,7 @@ async def answer(
     trace.stage(
         "result",
         0,
+        supplement_stop=stats.supplement_stop,
         parts=[
             {"target": d.target, "reason": d.reason, "refs": [r.id for r in d.rows]} for d in items
         ],
