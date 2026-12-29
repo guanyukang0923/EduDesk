@@ -11,7 +11,8 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 COPY requirements.lock ./
-RUN python -m pip install --no-cache-dir --disable-pip-version-check --no-deps -r requirements.lock \
+ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+RUN PIP_DEFAULT_TIMEOUT=90 python -m pip install --no-cache-dir --disable-pip-version-check --no-deps -r requirements.lock \
     && python -m pip check \
     && install -d -o 1000 -g 1000 -m 0700 /app/runtime
 
