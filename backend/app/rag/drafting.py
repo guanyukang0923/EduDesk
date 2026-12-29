@@ -58,30 +58,28 @@ def _faithful(texts: list[str], original: str) -> bool:
     return bool(indexes) and (len(indexes) == len(source) or not _PROTECTED.search(original))
 
 
-def _original(row: Evidence, *, guide: bool = False) -> Claim:
-    return Claim(text=row.text, refs=[row.id], mode="guide" if guide else "original")
+def _original(row: Evidence) -> Claim:
+    return Claim(text=row.text, refs=[row.id], mode="original")
 
 
 def _guide(question: str, draft: Draft, book: Book) -> Decision:
     # 只交付明确可查的位置，不把其他用户或机构的记录当成当前客户的记录。
     rows = []
+    claims = []
     for ref in dict.fromkeys(draft.guide_refs):
         row = book.rows[ref]
-        if (
-            _WRITES.search(row.text)
-            or not _GUIDE.search(row.text)
-            or not _DIRECTIONS.search(row.text)
-        ):
+        if _WRITES.search(row.text):
             continue
-        if not any(question[i : i + 2] in row.text for i in range(len(question) - 1)):
-            continue
-        rows.append(row)
-    return Decision(
-        draft.target,
-        "account_required",
-        tuple(rows),
-        claims=tuple(_original(r, guide=True) for r in rows),
-    )
+        # 查询入口、查询对象和问句中的线索必须在同一句，避免附带别的数字或操作。
+        for sentence in _sentences(row.text):
+            if not (_GUIDE.search(sentence) and _DIRECTIONS.search(sentence)):
+                continue
+            if not any(question[i : i + 2] in sentence for i in range(len(question) - 1)):
+                continue
+            claims.append(Claim(text=sentence, refs=[ref], mode="guide"))
+            rows.append(row)
+            break
+    return Decision(draft.target, "account_required", tuple(rows), claims=tuple(claims))
 
 
 def _wording(decision: Decision, draft: Draft) -> Decision:

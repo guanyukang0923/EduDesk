@@ -117,6 +117,8 @@ async def test_explicit_personal_status_cannot_be_inferred_from_general_rules(sn
     result = publish(assess(snapshot, book, q, lookup))
     assert result.status == "unknown" and "不知道" in result.copy_text
     assert "套餐与用量" in result.copy_text
+    assert "10 个自然日" not in result.copy_text
+    assert "10 个自然日" in result.sources[0].original
     assert result.parts[0].claims[0].mode == "guide"
     lookup.guide_refs = ["E2"]
     assert not publish(assess(snapshot, book, q, lookup)).sources
