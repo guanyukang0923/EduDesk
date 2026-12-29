@@ -210,7 +210,6 @@ def assess(
         isinstance(draft, SearchDraft)
         and draft.kind == "unknown"
         and draft.gap in {"rule", "condition", "operation"}
-        and not draft.topic
         and not draft.lookup
         and re.search(r"上一步|(?:这|那)(?:个|次|一)?(?:步|操作|按钮|选项)", question)
         and _METHOD.search(question)

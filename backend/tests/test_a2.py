@@ -338,3 +338,12 @@ async def test_unresolved_action_vs_missing_rule(kb, question, expected):
     book = make_book(kb, (hit(kb, "LS", 76),))
     decision, gap = diagnose(kb, book, question, draft(), multiple=False, as_of=DAY)
     assert (decision.reason == "clarify") == (expected == "clarify") and not gap
+
+
+async def test_unverified_topic_does_not_override_missing_operation(kb):
+    book = make_book(kb, (hit(kb, "LS", 76),))
+    question = "网页管理端我点了确认，感觉弄错了，怎么撤回刚才那步？"
+    for topic in ("确认", "撤回", None):
+        item = draft().model_copy(update={"topic": topic})
+        decision, gap = diagnose(kb, book, question, item, multiple=False, as_of=DAY)
+        assert decision.reason == "clarify" and decision.gap == "operation" and not gap
