@@ -156,10 +156,12 @@ async def test_batch_order_focus_budget_and_diagnostics(kb, mock_embedder):
     reports = result.diagnostics["searches"]
     assert reports[0]["selected"] == [chunk_for(kb, "AV", 37).chunk_id]
     assert len(reports[1]["selected"]) == 2
+    assert result.matched[queries[0]] == (chunk_for(kb, "AV", 37).section_id,)
+    assert set(result.matched[queries[1]]) == {"TR-02", "TR-03"}
     assert len(result.added) == len({row.location for row in result.book.rows.values()})
     log = json.dumps(result.diagnostics, ensure_ascii=False, allow_nan=False)
     for secret in ("示例不留存", "麦克风", "课程转交", "目标客户", "系统设置"):
-        assert secret not in log
+        assert secret not in log and secret not in repr(result)
 
 
 async def test_irrelevant_vectors_and_duplicates_do_not_trigger_growth(kb, mock_embedder):
@@ -174,6 +176,7 @@ async def test_irrelevant_vectors_and_duplicates_do_not_trigger_growth(kb, mock_
     )
     assert mock_embedder.calls == [["qxyz987"]]
     assert result.diagnostics["searches"][0]["vector"]
+    assert result.matched == {"qxyz987": (), " qxyz987 ": ()}
     assert not result.added and not result.book.rows
 
 
@@ -190,8 +193,38 @@ async def test_remote_and_local_hits_share_one_deduplication_set(kb, mock_embedd
     )
     assert result.diagnostics["local_chunks"] == ["TR-02"]
     assert result.diagnostics["searches"][0]["selected"] == []
+    assert result.matched == {"课程转交 课节": ("TR-02",)}
     assert result.added == ("E3",)
     assert result.book.rows["E3"].location == ("TR-02", 19)
+
+
+async def test_two_queries_can_share_the_same_new_focus(kb, mock_embedder):
+    result = await supplement(
+        kb,
+        mock_embedder,
+        book_for(kb, "TR-03"),
+        locations=(),
+        queries=("课程转交 课节", "课程转交 尚未开始"),
+        scope="转交",
+        as_of=DAY,
+    )
+    assert result.matched == {"课程转交 课节": ("TR-02",), "课程转交 尚未开始": ("TR-02",)}
+    assert result.added == ("E3",)
+
+
+async def test_unrelated_local_policy_cannot_be_claimed_by_failed_query(kb, mock_embedder):
+    result = await supplement(
+        kb,
+        mock_embedder,
+        book_for(kb, chunk_for(kb, "AV", 37).chunk_id),
+        locations=(("RP-03", 23),),
+        queries=("Mac 麦克风",),
+        scope="Mac",
+        as_of=DAY,
+    )
+    assert result.matched == {"Mac 麦克风": ()}
+    assert result.added
+    assert {result.book.rows[k].section.section_id for k in result.added} == {"RP-03"}
 
 
 async def test_truncated_or_inactive_proofs_ignored(kb, mock_embedder, monkeypatch):

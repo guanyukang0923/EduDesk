@@ -23,6 +23,8 @@ class SupplementResult:
     embedding: ModelResult[NDArray[np.float32]] | None
     diagnostics: dict
     added: tuple[str, ...]
+    # 本次请求内按原查询归属焦点，含多条查询共同命中的章节。不得写入 trace。
+    matched: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False)
 
 
 def _anchors(snapshot: Snapshot, query: str) -> set[str]:
@@ -114,10 +116,13 @@ async def supplement(
         raise ValueError("补查仅接受最多两个非空短查询")
     if book.kb_version not in (None, snapshot.manifest.kb_version):
         raise ValueError("两轮知识版本不一致")
-    normalized = list(dict.fromkeys(" ".join(normalize("NFKC", q).split()) for q in queries))
-    seen = {row.section.section_id for row in book.rows.values()}
-    hits = _local(snapshot, locations, seen, scope, as_of)
+    aliases = {q: " ".join(normalize("NFKC", q).split()) for q in queries}
+    normalized = list(dict.fromkeys(aliases.values()))
+    existing = {row.section.section_id for row in book.rows.values()}
+    hits = _local(snapshot, locations, existing.copy(), scope, as_of)
     local = [hit.chunk_id for hit in hits]
+    focused = {hit.context.parts[0].section_id for hit in hits}
+    matches: dict[str, list[str]] = {}
     searches = []
     embedding = None
     if normalized:
@@ -128,23 +133,35 @@ async def supplement(
                 snapshot, query, vector, top_k=20, scope=scope, as_of=as_of
             )
             terms = _anchors(snapshot, query)
+            groups = [
+                _anchors(snapshot, part) for part in set(query.casefold().split()) if len(part) > 1
+            ]
             selected = []
+            matches[query] = []
             for hit in candidates:
                 chunk = snapshot.original(hit.chunk_id)
-                if chunk.section_id in seen or not hit.context.complete:
+                if chunk.section_id in existing or not hit.context.complete:
                     continue
                 # 纯向量后排通常仍能凑满 K 条。至少保留两个有来源的词面锚点，
                 # 单术语查询要求命中该术语。通过此筛选也只代表候选相关。
-                if not terms or len(terms.intersection(chunk.tokens)) < min(2, len(terms)):
+                matched_terms = terms.intersection(chunk.tokens)
+                if not terms or len(matched_terms) < min(2, len(terms)):
                     continue
-                hits.append(hit)
-                selected.append(hit.chunk_id)
-                seen.update(part.section_id for part in hit.context.parts)
-                if len(selected) == MAX_FOCUS:
+                # 不同线索分别匹配，避免一个短语的两个分词认领另一个子问的资料。
+                if len(groups) > 1 and sum(bool(g & matched_terms) for g in groups) < 2:
+                    continue
+                # 证据只回读一次，相关性和配额按每个查询独立判断。
+                matches[query].append(chunk.section_id)
+                if chunk.section_id not in focused:
+                    hits.append(hit)
+                    selected.append(hit.chunk_id)
+                    focused.add(chunk.section_id)
+                if len(matches[query]) == MAX_FOCUS:
                     break
-            searches.append({**report, "selected": selected})
+            searches.append({**report, "selected": selected, "matched_sections": matches[query]})
     merged = make_book(snapshot, tuple(hits), base=book)
     added = tuple(key for key in merged.rows if key not in book.rows)
+    added_sections = {merged.rows[k].section.section_id for k in added}
     return SupplementResult(
         merged,
         embedding,
@@ -154,4 +171,8 @@ async def supplement(
             "added_locations": {k: merged.rows[k].location for k in added},
         },
         added,
+        {
+            q: tuple(sid for sid in matches[normalized_q] if sid in added_sections)
+            for q, normalized_q in aliases.items()
+        },
     )
