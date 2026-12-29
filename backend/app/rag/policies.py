@@ -168,8 +168,20 @@ def _unsupported_actions(q: str) -> bool:
     return len(clauses) > 1 and not all(_actions(clause) for clause in clauses if clause)
 
 
-# 只在转交回放规则中区分两个时点。时间前提不能用作并列的操作授权。
-_NOT_STARTED = re.compile(r"(?:未|没(?:有)?)(?:开(?!启|通)(?:始|课)?|上课)|开课前|上课前")
+# “之前”需要有参照点，开课之前和转交之前对应不同状态。“没上完”也不等于“还没上”。
+_NOT_STARTED = re.compile(
+    r"(?:未|没(?:有)?)(?:开(?!启|通)(?:始|课)?|上(?!完|传|线|架|交|到))"
+    r"|(?:开课|上课|开始|(?<![下完结])课)[之以]?前"
+)
+_HISTORY = re.compile(
+    r"历史|(?:转交|转给)(?:生效|成功)?(?:[之以]?前|时)[^等待后]{0,12}(?:结束|上完|下课|完课)"
+    r"|(?:结束|上完|下课|完课).{0,12}(?:转交|转给)"
+    r"|(?:之前|以前|原来|此前).{0,6}(?:上完|结束|回放|录播|授权)"
+    r"|(?:转交|转给)前的(?:课节|课|课程)?(?:的)?(?:回放|录播)"
+)
+_OTHER_LESSON = re.compile(
+    r"(?:别的|其[他它]|不同|另外|另一|非本|下[一1]?节|上[一1]?节).{0,6}(?:课|班|回放|录播)"
+)
 _SAME_TEACHER = re.compile(
     r"(?:未|没(?:有)?|不)(?:再)?(?:更)?换(?:过)?(?:主讲|任课|授课)?(?:教师|人)"
     r"|(?:教师|主讲)(?:一直)?(?:未变|不变|没(?:有)?变|没(?:有)?换)"
@@ -180,15 +192,23 @@ _FINISHED = re.compile(r"结束|上完|下课|(?<![开上])课后|完课")
 
 def _timing(q: str, transfer: bool, actions: list[str]) -> tuple[str, bool] | PolicyDecision:
     """返回转交适用状态和是否另有明确的课后操作时点。"""
+    if actions and _OTHER_LESSON.search(q):
+        return _MISSING
     if re.search(r"讲了?一半|上了?一半|上课途中|课中转交|正在上课|上课中|进行中", q):
         return _MISSING
     start = _NOT_STARTED.search(q)
     if not start:
-        # 只知道课后要下载，不能反推课程转交时已经结束。
-        if transfer and re.search(r"转交后.*(?:等|待).*(?:结束|上完|下课)", q):
+        if transfer and re.search(
+            r"(?:结束|上完|下课|完课)[之以]?前|(?:未|没(?:有)?)(?:上完|结束)", q
+        ):
             return _CLARIFY
-        status = _single_time(q, transfer, actions)
-        return status if isinstance(status, PolicyDecision) else (status, False)
+        # 只知道课后要下载，不能反推转交时已结束。“再转交”描述时序，非并列动作。
+        if transfer and not _HISTORY.search(q):
+            return _CLARIFY
+        status = _single_time(re.sub(r"再(?=转交|转给)", "", q), False, actions)
+        if isinstance(status, PolicyDecision):
+            return status
+        return ("已结束" if transfer else ""), False
     if not transfer:
         return _MISSING
     if "历史" in q or _FINISHED.search(q, 0, start.start()):
@@ -198,7 +218,7 @@ def _timing(q: str, transfer: bool, actions: list[str]) -> tuple[str, bool] | Po
     if re.search(r"(?:未|没(?:有)?)(?:结束|上完|生成)|(?:结束|上完|下课|生成)[以之]?前", q):
         return _MISSING
     remaining, stable = _SAME_TEACHER.subn("", q[start.end() :])
-    if re.search(r"换.{0,5}教师|换人|再次转交|又转交|教师被换|另一个课节|另一节", remaining):
+    if re.search(r"换.{0,5}教师|换人|再次转交|又转交|教师被换", remaining):
         return _MISSING
     if not stable:
         return _CLARIFY
@@ -222,8 +242,11 @@ def _diagnose(
         return None
     # “有权限的教师怎么下载”只问操作。“不问怎么下，只问能否下”仍须核验授权。
     method = any(w in q for w in ("如何", "怎么", "在哪", "入口"))
-    if a2 and re.search(r"从哪|哪里|哪儿|步骤|怎样", q):
+    if a2 and re.search(r"从哪|哪里|哪儿|步骤|怎样|路径|按钮|点哪|哪个菜单|什么地方", q):
         method = True
+    if a2 and method and re.search(r"(?:是否有|有没有|能否找到).{0,12}(?:入口|路径|按钮)", q):
+        if not re.search(r"(?:有没有|是否有)(?:下载|播放)?权限|能不能(?:下载|播放)", q):
+            return None
     if method and not any(w in q for w in ("能否", "能不能", "是否", "有没有", "权限吗")):
         return None
     events = [f for f in snapshot.facts if f.condition == "课程转交生效"]
