@@ -63,7 +63,10 @@ export async function ask(question: string, signal: AbortSignal): Promise<Reply>
   })
   if (!response.ok) {
     // 仅识别约定好的业务错误码，任何上游异常详情均不在页面回显。
-    const failure = response.status === 503 ? await response.json().catch(() => null) : null
+    const failure = [429, 503].includes(response.status) ? await response.json().catch(() => null) : null
+    if (response.status === 429 && failure?.reason_code === 'demo_limit') {
+      throw new Error('本次演示可用提问次数已用完，请联系演示负责人。')
+    }
     if (failure?.reason_code === 'budget_exhausted') {
       throw new Error('本次查询超出处理上限，请修改问题，拆开后再试。')
     }

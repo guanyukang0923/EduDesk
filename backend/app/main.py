@@ -10,7 +10,7 @@ from fastapi import FastAPI, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 
-from .api import Limits, invalid_request, router
+from .api import PUBLIC_QUESTION_LIMIT, Limits, invalid_request, router
 from .config import ENV_FILE, KNOWLEDGE_ROOT, ConfigurationError, Settings, load_settings
 from .knowledge.chunking import PIPELINE, VECTOR_REVISION
 from .knowledge.schemas import KnowledgeError
@@ -80,11 +80,12 @@ def create_app(
         return {"status": "ok"}
 
     @app.get("/readyz")
-    def readiness(response: Response) -> dict[str, str]:
+    def readiness(response: Response) -> dict[str, str | int]:
+        limits = {"question_limit": PUBLIC_QUESTION_LIMIT} if public else {}
         if getattr(app.state, "snapshot", None) is None:
             response.status_code = 503
-            return {"status": "not_ready"}
-        return {"status": "ready"}
+            return {"status": "not_ready", **limits}
+        return {"status": "ready", **limits}
 
     # 编译前仍可独立运行 API。路由在静态目录之前注册，不暴露项目根目录。
     dist = ENV_FILE.parent / "frontend" / "dist"

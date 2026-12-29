@@ -71,6 +71,23 @@ afterEach(() => {
 })
 
 describe('工作台提问', () => {
+  it('公开体验沿用服务端字数上限，累计额度用完时不提示稍后再试', async () => {
+    app.unmount()
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => url === '/readyz'
+      ? Promise.resolve(Response.json({ status: 'ready', question_limit: 300 })) : query(url, init))
+    app = createApp(App)
+    app.mount('#root')
+    await vi.waitFor(() => expect(get('.health').textContent).toContain('服务就绪'))
+    await input('字'.repeat(300) + '👋')
+    expect(get('.hint').textContent).toContain('301 / 300')
+    expect(get<HTMLButtonElement>('.submit').disabled).toBe(true)
+    await input('字'.repeat(299) + '👋')
+    query.mockResolvedValueOnce(Response.json({ reason_code: 'demo_limit', message: '内部详情' }, { status: 429 }))
+    await click('.submit')
+    await vi.waitFor(() => expect(get('[role="alert"]').textContent).toContain('提问次数已用完'))
+    expect(document.body.textContent).not.toContain('内部详情')
+  })
+
   it('拒绝空输入和超过 1000 字的问题，中文输入法确认与换行不触发提交', async () => {
     for (const value of ['  ', '字'.repeat(1001)]) {
       await input(value)

@@ -50,7 +50,7 @@ def test_public_boundaries_and_restart(demo, tmp_path, monkeypatch, caplog):
     with demo() as client:
         for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
             assert client.get(path).status_code == 404
-        assert client.get("/readyz").status_code == 200
+        assert client.get("/readyz").json() == {"status": "ready", "question_limit": 300}
         for question in (PRIVATE + "字" * 300, PRIVATE * 500, "   "):
             response = client.post(URL, json={"question": question})
             assert response.status_code == 422 and "300" in response.text

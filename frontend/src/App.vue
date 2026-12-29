@@ -39,7 +39,9 @@ const editor = ref<HTMLTextAreaElement>()
 const main = ref<HTMLElement>()
 const submittedView = computed(() => !!submitted.value)
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
-const invalid = computed(() => !question.value.trim() || question.value.length > 1000)
+const limit = ref(1000)
+const length = computed(() => Array.from(question.value).length)
+const invalid = computed(() => !question.value.trim() || length.value > limit.value)
 let active: AbortController | undefined
 let probe: AbortController | undefined
 
@@ -49,8 +51,11 @@ async function checkService() {
   ready.value = undefined
   try {
     const res = await fetch('/readyz', { signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)]) })
-    const ok = res.ok && (await res.json()).status === 'ready'
-    if (probe === request) ready.value = ok
+    const data = await res.json()
+    if (probe !== request) return
+    const max = data.question_limit
+    limit.value = Number.isInteger(max) && max > 0 && max <= 1000 ? max : 1000
+    ready.value = res.ok && data.status === 'ready'
   } catch {
     if (probe === request) ready.value = false
   }
@@ -89,7 +94,7 @@ function clearHistory() {
 
 async function submit(text: string) {
   const query = text.trim()
-  if (!query || text.length > 1000 || loading.value) return
+  if (!query || Array.from(text).length > limit.value || loading.value) return
   clearView()
   question.value = ''
   submitted.value = query
@@ -192,7 +197,7 @@ onUnmounted(() => {
           <textarea ref="editor" v-model="question" aria-label="客户问题" rows="3"
             placeholder="粘贴或输入客户的问题…" @keydown.enter="handleEnter"></textarea>
           <div class="actions">
-            <span v-if="question.length" class="hint" :class="{ over: question.length > 1000 }">{{ question.length }} / 1000
+            <span v-if="length" class="hint" :class="{ over: length > limit }">{{ length }} / {{ limit }}
               <button class="icon" type="button" title="清空" aria-label="清空输入" @click="compose()"><X /></button>
             </span>
             <span v-else class="hint"><LockKeyhole />模拟资料，请勿输入真实客户信息</span>
@@ -240,7 +245,7 @@ onUnmounted(() => {
         <h2 id="guide"><BookOpen />使用指南</h2>
         <button class="icon" aria-label="关闭指南" @click="dialog?.close()"><X /></button>
       </div>
-      <p>这里使用云课台的模拟手册，仅供体验。请使用模拟问题，不要输入姓名、电话、账号等真实客户信息。</p>
+      <p>这里使用云课台的模拟手册，仅供体验。提问会发送至阿里云百炼处理，请使用模拟问题，不要输入姓名、电话、账号等真实客户信息。</p>
       <h3>提问</h3>
       <p>描述角色、套餐、设备或操作步骤，按 Enter 查询。Shift + Enter 换行，{{ shortcut }} 开始新提问。点击示例会直接查询。</p>
       <h3>核对与复制</h3>
