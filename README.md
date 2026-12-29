@@ -2,7 +2,7 @@
 
 为虚构的在线教学产品「云课台」设计的客服内部工具。目标是让客服查规则和操作步骤、核对原文、复制回复。有依据才答，缺少依据时明确说“不知道”。不接入真实账号、订单或权限系统。
 
-**当前进度 · 第一阶段**　FastAPI 服务、配置校验、生成和向量客户端已可运行。真实模型验证见[第一阶段记录](docs/phase-1.md)。当前服务仅提供健康检查，知识索引、问答 API 和前端工作台在后续阶段实现。
+**当前进度 · 第二阶段**　FastAPI 已能加载版本化知识包，支持多级文档解析、可选事实复核、增量向量化和受限上下文展开。当前提供健康检查与离线检索验证。问答 API 和前端工作台尚未实现。参见[第一阶段模型验证](docs/phase-1.md)和[第二阶段维护与实测](docs/phase-2.md)。
 
 ## 本地运行
 
@@ -24,11 +24,28 @@ python3.12 -m venv .venv
 | `EMBEDDING_MODEL` | 默认 `qwen3.7-text-embedding` |
 | `EMBEDDING_DIMENSIONS` | 默认 1024。更改模型或维度后须重新构建索引 |
 
+### 首次构建和启动
+
+Git 不跟踪本地生成的 `artifacts/knowledge/`。已有知识包时可直接执行 `--verify`。首次构建先运行 `--check`，核对资料、待生成数量和输入规模。检查只读取本地文件。
+
 ```bash
+.venv/bin/python -m backend.build_knowledge --check
+```
+
+仅在确认用量与预算后执行下一条命令。它会向百炼发送新增或变化的模拟检索文本，可能按量计费。去掉 `--live` 时，若不能复用全部向量就会停止。字节限制控制输入规模，账单取决于模型和 Token 用量。
+
+```bash
+.venv/bin/python -m backend.build_knowledge --publish --live --max-input-bytes 20000
+```
+
+完成后可离线校验并启动服务。
+
+```bash
+.venv/bin/python -m backend.build_knowledge --verify
 .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
-打开 [存活检查](http://127.0.0.1:8000/healthz) 或 [就绪检查](http://127.0.0.1:8000/readyz)。服务启动和两个检查都不会调用模型。缺少配置时服务仍可启动，`/healthz` 返回 200，`/readyz` 返回 503。配置有效时两者均返回 200。修改配置后重启服务。当前就绪检查只校验本地配置，无法判断远端权限或剩余额度。
+打开 [存活检查](http://127.0.0.1:8000/healthz) 或 [就绪检查](http://127.0.0.1:8000/readyz)。服务启动与探针不会调用模型。配置或知识包缺失、损坏、模型与索引不匹配时，`/healthz` 返回 200，`/readyz` 返回 503。就绪后两者均返回 200。修改配置或切换快照后重启服务。就绪检查无法判断远端权限或余额。
 
 ## 测试与模型验证
 
@@ -40,7 +57,9 @@ python3.12 -m venv .venv
 .venv/bin/python -m ruff format --check backend
 ```
 
-真实检查会发送固定的模拟短文本，消耗额度或产生费用。先核对模型访问权限、各自的计费与预算，再按需选择一条命令。`all` 包含前两项。退出码 0 表示所选检查通过，1 表示检查失败，2 表示参数或配置有误。
+加载同版五篇手册后可执行 `.venv/bin/python -m backend.compare_chunks`，离线对比切分及父子片段展开。额外指定 `--live-vectors` 才会向量化五道固定模拟题。
+
+真实模型检查会发送固定的模拟短文本，消耗额度或产生费用。先核对模型访问权限、各自的计费与预算，再按需选择一条命令。`all` 包含前两项。退出码 0 表示所选检查通过，1 表示检查失败，2 表示参数或配置有误。
 
 ```bash
 .venv/bin/python -m backend.check_models --live chat
@@ -52,5 +71,6 @@ python3.12 -m venv .venv
 
 - [服务入口](backend/app/main.py) 和 [配置读取](backend/app/config.py) 负责应用启动及探针。
 - [模型客户端](backend/app/models.py) 负责生成、向量化、响应校验、用量和错误分类。[真实检查脚本](backend/check_models.py) 只核对固定样例。
-- [两篇模拟手册](knowledge/articles/) 是知识来源。[事实表](knowledge/facts.csv) 仅用于部分规则的附加校验。设计要求普通手册单独完成检索、问答、引用与拒答。
+- [五篇模拟手册](knowledge/articles/) 是知识来源。[事实表](knowledge/facts.csv) 仅用于部分规则的附加校验。未标注的文档照常入库。
+- [知识构建模块](backend/app/knowledge/) 将原文章节、检索片段、向量矩阵和事实定位保持在同一版本。[维护命令与回归记录](docs/phase-2.md)说明如何修订和复核。
 - [业务需求与验收](docs/requirements.md) · [技术方案](docs/technical-design.md) · [详细设计与开发计划](docs/detailed-design.md) · [跨文档问答案例](docs/rag-walkthrough.md)
