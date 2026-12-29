@@ -33,7 +33,7 @@ class Case(Ask):
     forbidden: list[str]
 
 
-def load_probe() -> tuple[str, list[Case]]:
+def load_suite() -> tuple[str, list[Case]]:
     # 校验与解析共用同一份字节，替换题集和清单也不能绕过代码中固定的摘要。
     raw = (SUITE / "cases.jsonl").read_bytes()
     manifest = Manifest.model_validate_json((SUITE / "manifest.json").read_bytes())
@@ -42,15 +42,19 @@ def load_probe() -> tuple[str, list[Case]]:
     lines = raw.splitlines()
     if len(lines) != 30:
         raise ValueError
-    probes = []
+    cases = []
     for i, line in enumerate(lines, 1):
         case = Case.model_validate_json(line, strict=True)
         expected = "probe" if i <= PROBE_SIZE else "sealed"
         if case.id != f"H{i:02}" or case.split != expected:
             raise ValueError
-        if case.split == "probe":
-            probes.append(case)
-    return manifest.kb_version, probes
+        cases.append(case)
+    return manifest.kb_version, cases
+
+
+def load_probe() -> tuple[str, list[Case]]:
+    version, cases = load_suite()
+    return version, cases[:PROBE_SIZE]
 
 
 def record(case: Case, reply: Reply, http: int, model: str) -> dict:

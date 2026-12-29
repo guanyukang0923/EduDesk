@@ -23,15 +23,28 @@ class Verdicts(Contract):
     verdicts: list[Verdict] = Field(min_length=1, max_length=32)
 
 
-def _payload(question: str, candidate: Reply) -> str:
+def selective_targets(candidate: Reply) -> set[int]:
+    """仅由候选中的改写标记触发，命中后整项子问一起核验。"""
+    return {p.target for p in candidate.parts if any(c.mode == "draft" for c in p.claims)}
+
+
+def _payload(question: str, candidate: Reply, selected: set[int]) -> str:
     questions = split_targets(question)
     targets = []
+    all_refs = set()
     refs = set()
+    full = True
     for part in candidate.parts:
         if not part.claims:
             continue
         if part.target not in questions:
             raise ModelError("invalid_review")
+        part_refs = {ref for claim in part.claims for ref in claim.refs}
+        all_refs.update(part_refs)
+        if part.target not in selected:
+            full = False
+            continue
+        refs.update(part_refs)
         targets.append(
             {
                 "target": part.target,
@@ -40,14 +53,19 @@ def _payload(question: str, candidate: Reply) -> str:
                 "claims": [{"text": c.text, "refs": c.refs} for c in part.claims],
             }
         )
-        refs.update(ref for claim in part.claims for ref in claim.refs)
-    sources = {s.id: {"path": s.heading_path, "original": s.original} for s in candidate.sources}
-    if sources.keys() != refs or len(sources) != len(candidate.sources):
+    if {s.id for s in candidate.sources} != all_refs or len(all_refs) != len(candidate.sources):
         raise ModelError("invalid_review")
+    sources = {
+        s.id: {"path": s.heading_path, "original": s.original}
+        for s in candidate.sources
+        if s.id in refs
+    }
+    # 子集按原编号保留所选答复。目标集相同时与全量请求逐字一致，可复用一次审核。
+    reply = candidate.copy_text if full else "\n".join(t["text"] for t in targets)
     return json.dumps(
         {
             "question": redact(question),
-            "reply": candidate.copy_text,
+            "reply": reply,
             "targets": targets,
             "sources": sources,
         },
@@ -55,15 +73,24 @@ def _payload(question: str, candidate: Reply) -> str:
     )
 
 
-async def review(client: ModelClient, question: str, candidate: Reply) -> ModelResult[Reply]:
-    """只审核含结论的子问，包括个案拒答附带的自查指引。缺项或越权判定均失败。"""
-    expected = {p.target for p in candidate.parts if p.claims}
-    if not expected:
-        return ModelResult(candidate, 0, 0, 0)
+async def review(
+    client: ModelClient, question: str, candidate: Reply, *, targets: set[int] | None = None
+) -> ModelResult[Reply]:
+    """默认审核全部含结论的子问。指定子集时，仅可否决该集合内的子问。"""
+    available = {p.target for p in candidate.parts if p.claims}
     if len({p.target for p in candidate.parts}) != len(candidate.parts):
         raise ModelError("invalid_review")
+    if targets is not None and (
+        not isinstance(targets, set)
+        or any(type(i) is not int for i in targets)
+        or not targets <= available
+    ):
+        raise ModelError("invalid_review")
+    expected = available if targets is None else targets.copy()
+    if not expected:
+        return ModelResult(candidate, 0, 0, 0)
     result = await client.generate_json(
-        _INSTRUCTION, _payload(question, candidate), Verdicts, max_tokens=768
+        _INSTRUCTION, _payload(question, candidate, expected), Verdicts, max_tokens=768
     )
     verdicts = result.data.verdicts
     if len(verdicts) != len(expected) or {v.target for v in verdicts} != expected:

@@ -1,6 +1,7 @@
 """离线复核审核器的否决权、脱敏和用量边界。"""
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -9,7 +10,7 @@ from pydantic import ValidationError
 
 from backend.app.models import ModelError, ModelResult
 from backend.app.rag.response import render
-from backend.app.rag.review import Verdicts, review
+from backend.app.rag.review import Verdicts, review, selective_targets
 from backend.app.rag.validation import Decision
 from backend.app.schemas import Claim, Diagnostics
 
@@ -128,3 +129,91 @@ async def test_cannot_smuggle_text_or_implicitly_coerce_false():
     for verdict in [{"supported": "false"}, {"supported": True, "text": "请直接更改答复"}]:
         with pytest.raises(ValidationError):
             Verdicts.model_validate({"verdicts": [{"target": 1, **verdict}]})
+
+
+async def test_selective_sends_whole_draft_target_and_no_unselected_answers():
+    part = proposal(2)
+    part.claims[0].mode = "original"
+    extra = Claim(text="可通过浏览器使用。", refs=["E1"], mode="draft")
+    candidate = publish(
+        proposal(1, "E2", guide=True),
+        replace(part, claims=(*part.claims, extra)),
+        proposal(3, "E3"),
+    )
+    candidate.parts[2].claims[0].mode = "policy"
+    client = reviewer((2, False))
+    question = "帮我查订单好吗？支持哪种版本？手机可以用吗？"
+    chosen = selective_targets(candidate)
+    assert chosen == {2}
+    result = await review(client, question, candidate, targets=chosen)
+    client.generate_json.assert_awaited_once()
+    payload = client.generate_json.await_args.args[1]
+    data = json.loads(payload)
+    assert data["question"] == question and data["reply"] == candidate.parts[1].text
+    assert "可查看记录" not in payload and set(data["sources"]) == {"E1"}
+    assert [item["target"] for item in data["targets"]] == [2]
+    assert len(data["targets"][0]["claims"]) == 2
+    assert result.data.parts[1].reason_code == "review_rejected"
+    assert "可查看记录" in result.data.copy_text and "可通过浏览器" not in result.data.copy_text
+    assert {s.id for s in result.data.sources} == {"E2", "E3"}
+    assert (result.elapsed_ms, result.input_tokens, result.output_tokens) == (72, 136, 14)
+
+
+async def test_no_draft_skips_selective_but_not_full():
+    candidate = publish(proposal(1), proposal(2, "E2"), proposal(3, "E3", guide=True))
+    candidate.parts[0].claims[0].mode = "policy"
+    candidate.parts[1].claims[0].mode = "original"
+    client = reviewer((1, True), (2, True), (3, True))
+    question = "支持哪种版本？手机能用吗？帮我查订单好吗？"
+    chosen = selective_targets(candidate)
+    assert chosen == set()
+    result = await review(client, question, candidate, targets=chosen)
+    client.generate_json.assert_not_awaited()
+    assert result == ModelResult(candidate, 0, 0, 0)
+    await review(client, question, candidate)
+    client.generate_json.assert_awaited_once()
+
+
+async def test_same_targets_identical_request_even_with_no_claim_notice():
+    candidate = publish(proposal(1), Decision(2, "missing_evidence", gap="value"))
+    question = "支持哪种版本？能保存多久？"
+    client = reviewer((1, True))
+    await review(client, question, candidate, targets=selective_targets(candidate))
+    await review(client, question, candidate)
+    chosen, full = client.generate_json.await_args_list
+    assert chosen == full
+
+
+async def test_selective_rejection_preserves_shared_source_and_other_prefix():
+    candidate = publish(proposal(1), proposal(2), Decision(3, "missing_evidence", gap="value"))
+    candidate.parts[0].claims[0].mode = "original"
+    before = candidate.model_copy(deep=True)
+    result = await review(
+        reviewer((2, False)),
+        "有哪些版本？可以用网页版吗？还剩几天？",
+        candidate,
+        targets=selective_targets(candidate),
+    )
+    assert candidate == before
+    assert result.data.copy_text.count("可用网页版。") == 1
+    assert result.data.sources == candidate.sources
+    assert result.data.copy_text.splitlines()[-1] == candidate.copy_text.splitlines()[-1]
+    assert result.data.parts[0].claims[0].shared_targets == []
+
+
+@pytest.mark.parametrize("targets", [{3}, {4}, {True}, [1, 1]])
+async def test_invalid_selected_targets_never_call_model(targets):
+    candidate = publish(proposal(1), proposal(2), Decision(3, "clarify"))
+    client = AsyncMock()
+    with pytest.raises(ModelError, match="invalid_review"):
+        await review(client, "哪个版本？如何查看？怎么办？", candidate, targets=targets)
+    client.generate_json.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "decisions", [[(1, False)], [(1, False), (2, True)], [(2, True), (2, True)]]
+)
+async def test_selective_review_cannot_veto_other_targets(decisions):
+    candidate = publish(proposal(1), proposal(2))
+    with pytest.raises(ModelError, match="invalid_review"):
+        await review(reviewer(*decisions), "有什么版本？怎么登录？", candidate, targets={2})
