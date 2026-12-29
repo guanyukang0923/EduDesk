@@ -1,121 +1,77 @@
-# EduDesk 客服知识库问答助手
+# EduDesk · 客服知识库问答工作台
 
-为虚构的在线教学产品「云课台」设计的客服内部工具。目标是让客服查规则和操作步骤、核对原文、复制回复。有依据才答，缺少依据时明确说“不知道”。不接入真实账号、订单或权限系统。
+[在线体验](https://www.modelscope.cn/studios/Guanyk/EduDesk?mode=full) · [30 题回归报告](docs/final-evaluation.md) · [架构设计](docs/technical-design.md) · [本地运行](docs/runbook.md) · [部署与回滚](docs/deployment.md)
 
-**[在线体验 EduDesk](https://www.modelscope.cn/studios/Guanyk/EduDesk?mode=full)** · [魔搭创空间](https://www.modelscope.cn/studios/Guanyk/EduDesk) · [部署、回滚与线上验收](docs/deployment.md)
+EduDesk 帮助在线教学软件的客服查询产品规则、核对原文、复制客户可读的回复。演示使用虚构产品「云课台」的五篇模拟手册。**请勿输入真实客户资料。** 问题会发给百炼处理，免费实例可能需要唤醒，访客共享提问额度。
 
-线上使用 A2 和模拟资料，访客共享演示额度，请勿输入真实客户信息。可先试「转交课程后，新老师能下载历史回放吗？」，点击数字核对原文，再试「回放能保存多久？」观察资料不足时的答复。免费实例空闲后可能需要等待唤醒。
+## 用三道题体验
 
-**当前进度 · A4 本机实验**　[条件推理、跨子问验证与 7 题实测](docs/phase-6-a4.md)。用 `EDUDESK_VARIANT=A4` 可在本机体验，线上保持 A2。
+| 输入 | 核对重点 |
+| --- | --- |
+| 基础版一个班已有 59 名学生，还能再加 1 名吗？ | 区分客户提供的人数与手册给出的班额上限。点击引文查看原文 |
+| 在电脑上怎么看回放？能保存多久？ | 分开回答操作路径和未知的保存期限。复制时保留未知项，移除内部编号 |
+| 回放能保存多久？ | 手册只给了查看方法，应明确说不知道，不能用课程有效期代替 |
 
-**前期四组评测**　[30 题交互报告](evals/phase-6/full/preview.html)可在本地浏览器离线打开，按首次使用的 18 题、已用的 12 题或全部题目查看真实回复、引用和时延。[完整评测分析](docs/phase-6-full.md)比较 A2、A3、选择性审核和全量审核。线上仍运行 A2。前期探索见[八题试验](docs/phase-6-pilot.md)。
+页面右侧可核对文档标题、章节、版本和行号。展开「查询详情」查看检索轮数、耗时和 Token 用量。可以修改问题重提，每次独立处理。系统无法核实具体的账号、授权或订单。
 
-客服工作台已接入 FastAPI，支持逐句查看原文、纯文本复制、修改问题、最近提问与诊断详情。A2 支持一次受控补查，可与 A1 单轮方案独立运行。参见 [A2 与客服工作台实测](docs/phase-4-5.md)、[P0 优化与独立验证](docs/phase-3-p0.md)、[第二轮对照与回退分析](docs/phase-3-round-2.md)、[A1 方案与实测](docs/phase-3-a1.md)、[A0 基线](docs/phase-3.md)、[索引维护](docs/phase-2.md)和[模型验证](docs/phase-1.md)。
+## 从证据到回复
 
-## 已配置环境快速体验
+1. **构建知识包。** 按操作任务和文档结构切分 Markdown，保留父节、限定条件与原文行号。按内容和向量配置复用未变化的向量。关键规则可另加[业务事实](knowledge/facts.csv)，普通手册可以不标注。
+2. **一次检索，最多一次补查。** FastAPI 拆分子问，融合 BM25 与 NumPy 向量检索。后端根据缺失依据、来源范围和预算决定是否补查。模型只能在当前知识版本中选证。
+3. **逐项核验。** A4 核对引文、数字、条件及跨子问的权限依赖。证据足够但改写不稳时可回退原文，证据不足时追问或保留未知。人工仍需核实答复是否覆盖全部问题。
 
-本机安装 Python 3.12 与 Node.js 24。已有虚拟环境、模型配置及有效知识包时，在项目根目录执行以下命令。前端首次安装需要访问 npm。已有依赖和构建产物时只需最后一行。
+详见[跨文档案例](docs/rag-walkthrough.md)、[模块与接口](docs/detailed-design.md)和[客服需求](docs/requirements.md)。前端使用 Vue 3、TypeScript 与 Vite，后端使用 Python 3.12、FastAPI 和 SQLite。创空间采用单实例 Docker 镜像。
 
-```bash
-npm --prefix frontend ci
-npm --prefix frontend run build
-EDUDESK_VARIANT=A2 .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --no-access-log
-```
+## 30 题回归
 
-打开 [EduDesk 工作台](http://127.0.0.1:8000/)，点击示例会直接调用模型。只使用模拟问题。服务启动前请先构建前端，FastAPI 仅挂载 `frontend/dist`。省略命令中的 `EDUDESK_VARIANT=A2` 运行默认 A1。版本开关从进程环境读取。需要热更新时，保持后端运行并另开终端执行 `npm --prefix frontend run dev`，访问 [开发服务](http://127.0.0.1:5173/)。
+| 版本 | 整题正确 | 逐项引用充分 | 必引原文齐全 | 应拒答且正确拒答 | 可直接复制 | 中位耗时 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A2 | 23/30 | 52/52 | 17/20 | 6/6 | 9/30 | 1163.5 ms |
+| A3 | 22/30 | 35/41 | 18/20 | 6/6 | 9/30 | 1031.5 ms |
+| A4 首轮 | 18/30 | 33/34 | 15/20 | 6/6 | 10/30 | 996.5 ms |
+| **A4 复验** | **25/30** | **41/41** | **18/20** | **6/6** | **14/30** | **963 ms** |
 
-## 本地运行
+逐项引用只计算实际给出的结论。A4 复验的 5 道错题涉及手机投票、协作教师权限、回放入口、变更意图和排课前提。相同题集参与过调试，分数来自离线 AI 盲评与复核，不能外推到真实客服工单。参见[逐题结果和失败原因](docs/final-evaluation.md)、[A3 独立审核实验](docs/phase-6-full.md)和[A4 开发样例](docs/phase-6-a4.md)。
 
-在仓库根目录执行。使用 Python 3.12，已有虚拟环境可跳过第一行。锁文件包含测试与格式检查依赖。
+## 运行与验证
+
+在仓库根目录执行。以下命令只需要 Python 3.12，安装依赖后可以离线测试和复算，**无需模型密钥**。
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.lock
-.venv/bin/python -m pip check
+.venv/bin/python -m pytest -q
+.venv/bin/python -m backend.eval_final
 ```
 
-通过进程环境变量或根目录 `.env` 配置服务。首次配置可参考 [.env.example](.env.example)，已有配置请保留。进程环境变量优先。不要把密钥写进前端、日志或版本库。
-
-| 变量 | 用途 |
-| --- | --- |
-| `DASHSCOPE_API_KEY` | 必填。两个模型共用的百炼服务端凭据 |
-| `LLM_MODEL` | 必填。当前验证使用 `qwen4-35b-a3b` |
-| `LLM_BASE_URL` | 必填。模型所在地域的 HTTPS 兼容接口根地址 |
-| `EMBEDDING_MODEL` | 默认 `qwen3.7-text-embedding` |
-| `EMBEDDING_DIMENSIONS` | 默认 1024。更改模型或维度后须重新构建索引 |
-
-### 首次构建和启动
-
-Git 不跟踪本地生成的 `artifacts/knowledge/`。已有知识包时可直接执行 `--verify`。首次构建先运行 `--check`，核对资料、待生成数量和输入规模。检查只读取本地文件。
+启动真实问答还需 Node.js 24 和百炼模型访问权限。根据 [.env.example](.env.example) 在本机创建 `.env`，配置 `DASHSCOPE_API_KEY`、`LLM_MODEL` 和 `LLM_BASE_URL`。凭据只放服务端。仓库不包含生成的向量包。
 
 ```bash
-.venv/bin/python -m backend.build_knowledge --check
+npm --prefix frontend ci
+npm --prefix frontend test
+npm --prefix frontend run build
+.venv/bin/python -m backend.build_knowledge --check --max-input-bytes 20000
 ```
 
-仅在确认用量与预算后执行下一条命令。它会向百炼发送新增或变化的模拟检索文本，可能按量计费。去掉 `--live` 时，若不能复用全部向量就会停止。字节限制控制输入规模，账单取决于模型和 Token 用量。
+先核对预检结果和模型费用。首次建库的 `--live` 会调用向量服务，提交问题也会产生模型用量。已有有效知识包可跳过第一行。
 
 ```bash
 .venv/bin/python -m backend.build_knowledge --publish --live --max-input-bytes 20000
-```
-
-完成后可离线校验并启动服务。
-
-```bash
 .venv/bin/python -m backend.build_knowledge --verify
-.venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+EDUDESK_VARIANT=A4 .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
-打开 [存活检查](http://127.0.0.1:8000/healthz) 或 [就绪检查](http://127.0.0.1:8000/readyz)。服务启动与探针不会调用模型。配置或知识包缺失、损坏、模型与索引不匹配时，`/healthz` 返回 200，`/readyz` 返回 503。就绪后两者均返回 200。修改配置或切换快照后重启服务。就绪检查无法判断远端权限或余额。
+打开[本地工作台](http://127.0.0.1:8000/)或[接口文档](http://127.0.0.1:8000/docs)。服务版本从进程环境读取，省略时默认 A1。详见[模型配置、更新知识与排障](docs/runbook.md)。
 
-## 调用问答接口
+## 代码导航
 
-服务就绪后打开 [API 文档](http://127.0.0.1:8000/docs)，或在另一终端执行下面的命令。知识问题会发送给已配置的百炼模型，可能产生费用。演示仅使用模拟问题，不要输入真实客户信息。
+| 路径 | 内容 |
+| --- | --- |
+| [backend/app](backend/app) | 问答接口、模型适配、检索、引用校验、用量和限额 |
+| [knowledge](knowledge) | 模拟文档、关键业务事实及来源 |
+| [frontend](frontend) | 客服工作台与交互测试 |
+| [backend/tests](backend/tests) | 知识构建、证据、接口、发布与归档测试 |
+| [evals](evals) | 冻结问题、模型答复、逐题评分与汇总 |
+| [docs](docs) | 架构、设计决策、历次实验及交付记录 |
 
-```bash
-curl --request POST http://127.0.0.1:8000/api/v1/ask \
-  --header 'Content-Type: application/json' \
-  --data '{"question":"专业版支持分组讨论吗？每个小组最多可以安排几名学生？"}'
-```
-
-按 `parts[].claims[].refs` 核对 `sources` 中同编号的原文，复制给客户只用 `copy_text`。个案可以附自查指引，仍然属于未知。本地 `runtime/traces.sqlite3` 按 `request_id` 查排名、耗时与用量。错误回复不可复制。详见[接口、诊断与验证样例](docs/phase-3.md)。
-
-## 测试与模型验证
-
-日常开发运行以下离线检查。测试使用临时配置和模拟 HTTP 响应，不需要真实密钥。
-
-```bash
-.venv/bin/python -m pytest -q
-.venv/bin/python -m ruff check backend
-.venv/bin/python -m ruff format --check backend
-npm --prefix frontend test
-npm --prefix frontend run build
-```
-
-加载同版五篇手册后可执行 `.venv/bin/python -m backend.compare_chunks`，离线对比切分及父子片段展开。额外指定 `--live-vectors` 才会向量化五道固定模拟题。
-
-真实模型检查会发送固定的模拟短文本，消耗额度或产生费用。先核对模型访问权限、各自的计费与预算，再按需选择一条命令。`all` 包含前两项。退出码 0 表示所选检查通过，1 表示检查失败，2 表示参数或配置有误。
-
-```bash
-.venv/bin/python -m backend.check_models --live chat
-.venv/bin/python -m backend.check_models --live embedding
-.venv/bin/python -m backend.check_models --live all
-```
-
-A0 单轮问答实测命令为 `.venv/bin/python -m backend.check_qa --live`。它经本地 FastAPI TestClient 顺序发送十道固定模拟题，向量与生成均使用真实服务，遇到 HTTP 错误立即停止。运行前请确认已有知识包、额度及预算。日常 pytest 不触发这些请求。
-
-使用以下命令离线校验独立题集并复算 P0 的 AI 试评。真人评审可另存[空白盲评表](evals/phase-3/p0/ratings.csv)。未收齐评分时直接可复制率留空。新题首次成绩、修复后单题复测和保留集的边界见 [P0 评测说明](docs/phase-3-p0.md)。
-
-```bash
-.venv/bin/python -m backend.check_probe
-.venv/bin/python -m backend.copy_eval report evals/phase-3/p0/answers.jsonl evals/phase-3/p0/ai-review.csv
-```
-
-运行 `.venv/bin/python -m backend.eval_report` 可从[四组实测档案](evals/phase-6/full/)离线复算最新结果，无需模型额度。30 题现已全部用于评测，后续用于回归测试。
-
-## 代码与设计
-
-- [服务入口](backend/app/main.py) 和 [配置读取](backend/app/config.py) 负责应用启动及探针。
-- [模型客户端](backend/app/models.py) 负责生成、向量化、响应校验、用量和错误分类。[真实检查脚本](backend/check_models.py) 只核对固定样例。
-- [五篇模拟手册](knowledge/articles/) 是知识来源。[事实表](knowledge/facts.csv) 仅用于部分规则的附加校验。未标注的文档照常入库。
-- [知识构建模块](backend/app/knowledge/) 将原文章节、检索片段、向量矩阵和事实定位保持在同一版本。[维护命令与回归记录](docs/phase-2.md)说明如何修订和复核。
-- [业务需求与验收](docs/requirements.md) · [技术方案](docs/technical-design.md) · [详细设计与开发计划](docs/detailed-design.md) · [跨文档问答案例](docs/rag-walkthrough.md)
+公开演示限每题 300 字、全站累计 100 次，含验收和失败请求。单机计数依赖持久卷。正式接入真实客户资料前仍需落实身份验证、数据权限、隐私与多实例配额管理。

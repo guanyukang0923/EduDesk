@@ -1,10 +1,10 @@
 # 魔搭创空间部署与验收
 
-[全屏体验与分享](https://www.modelscope.cn/studios/Guanyk/EduDesk?mode=full) · [创空间页面](https://www.modelscope.cn/studios/Guanyk/EduDesk) · [本地启动](../README.md) · [A2 机制](phase-4-5.md)
+[全屏体验与分享](https://www.modelscope.cn/studios/Guanyk/EduDesk?mode=full) · [创空间页面](https://www.modelscope.cn/studios/Guanyk/EduDesk) · [本地启动](runbook.md) · [交付评测](final-evaluation.md)
 
 ## 发布边界
 
-应用以 Docker 单实例运行。服务监听 7860，FastAPI 同源提供 Vue 生产文件和问答接口。镜像使用 Python 3.12、UID 1000、单进程、A2 和公开演示保护。创空间使用免费 CPU。选择「仅公开体验」，应用面向访客，代码仓库由空间所有者私有管理。前端静态资源与问答展示的原文都可被访客读取，因此只使用模拟资料。
+应用以 Docker 单实例运行。服务监听 7860，FastAPI 同源提供 Vue 生产文件和问答接口。镜像使用 Python 3.12、UID 1000、单进程、A4 和公开演示保护。创空间使用免费 CPU。选择「仅公开体验」，应用面向访客，空间内部的发布仓库由所有者私有管理。[公开源码](https://github.com/guanyukang0923/EduDesk)单独保存在 GitHub，不含运行凭据和向量包。前端静态资源与问答展示的原文都可被访客读取，因此只使用模拟资料。
 
 - 魔搭访问令牌仅在本机用于管理空间和 Git 认证，不进入应用。百炼的 DASHSCOPE_API_KEY、LLM_BASE_URL 和 LLM_MODEL 通过空间的 Secret 配置。不得在公开变量、镜像构建参数、代码、Git URL、诊断和日志中写入密钥。
 - 首页提示使用模拟问题，使用指南说明模型提供方。最近提问只存在浏览器页面内存。服务端诊断保存请求编号、知识版本、排名、耗时和用量等信息，不保存原问题或生成草稿。脱敏规则覆盖有限，禁止输入真实客户资料。
@@ -31,7 +31,7 @@ npm --prefix frontend test
 4. 在[空间管理](https://www.modelscope.cn/studios/Guanyk/EduDesk/settings)确认免费硬件、Docker、可见性和 Secret 键名。若未自动开始构建则手动部署。检查云端构建和运行日志，核实 LFS 文件实际内容、依赖一致性及 SQLite 持久路径写入。排障时不打印完整环境或带认证信息的地址。
 5. 用独立浏览器检查全屏首页、服务就绪和静态资源。就绪探针不验证上游权限或余额。使用少量模拟题验证真实模型、出处和拒答。回滚时由已验证发布快照创建新的恢复提交并部署，保持相同的持久目录。发生费用异常可在空间管理中停止实例。
 
-## 首次上线验收
+## 首次上线验收 · A2 历史记录
 
 2026-12-29，主仓库运行代码 `1a74a45`，魔搭发布提交 `31de4c9`。免费 Docker 实例 2 vCPU / 8 GB，状态 Running，访问范围 protected。主仓库与发布仓库的历史相互独立。五篇模拟资料对应知识包 `kb-9321c4b3683f4fbfbbc0f7a069e1b78c`，含 37 个 1,024 维向量、8 项事实。
 
