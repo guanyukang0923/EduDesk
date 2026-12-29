@@ -59,6 +59,7 @@ simulated: true
     mock_embedder.generate_json = AsyncMock(return_value=selection())
     mock_embedder.close = AsyncMock()
     app = create_app(
+        variant="A0",
         env_file=None,
         knowledge_root=root,
         trace_path=tmp_path / "traces.sqlite3",
@@ -206,4 +207,53 @@ def test_live_check_requires_explicit_opt_in(argv, monkeypatch):
     monkeypatch.setattr(check_qa, "create_app", lambda: pytest.fail("不应读取配置或发送请求"))
     with pytest.raises(SystemExit) as exc:
         check_qa.main()
+    assert exc.value.code == 2
+
+
+def test_a1_uses_the_same_generation_for_routing_and_claims_without_logging_drafts(service, caplog):
+    from backend.app.schemas import Draft, DraftClaim, DraftPlan
+
+    client, model = service
+    client.app.state.variant = "A1"
+    proposal = DraftClaim(text=PRIVATE + "，我已为您开通。", refs=["E1"])
+    plan = DraftPlan(choices=[Draft(target=1, kind="direct", claims=[proposal], gap="none")])
+    model.generate_json.return_value = ModelResult(plan, 3, 45, 24)
+    response = client.post(URL, json={"question": "手机号13900000000。怎么查看课节回放？"})
+    data = response.json()
+    assert data["status"] == "answered" and data["copy_text"] == ORIGINAL
+    assert data["diagnostics"]["fallback_count"] == 1
+    assert data["diagnostics"]["variant"] == "A1"
+    assert data["parts"][0]["claims"][0]["mode"] == "original"
+    assert model.generate_json.await_count == len(model.calls) == 1
+    assert model.generate_json.await_args.args[2] is DraftPlan
+    trace = stages(client, data)
+    assert trace["validation"]["items"][0]["fallback"] == "protected"
+    assert PRIVATE not in (str(trace) + response.text + caplog.text)
+    assert "13900000000" not in str(model.calls) + str(model.generate_json.await_args) + str(trace)
+
+
+def test_a1_playback_instructions_do_not_prove_processing_status(service):
+    from backend.app.schemas import Draft, DraftPlan
+
+    client, model = service
+    client.app.state.variant = "A1"
+    plan = DraftPlan(
+        choices=[
+            Draft(target=1, kind="account", claims=[], guide_refs=["E1"], gap="none"),
+        ]
+    )
+    model.generate_json.return_value = ModelResult(plan, 6, 52, 21)
+    data = client.post(URL, json={"question": "我的回放现在生成了吗？"}).json()
+    assert data["status"] == "unknown" and "不知道" in data["copy_text"]
+    assert not data["parts"][0]["claims"] and not data["sources"]
+    assert ORIGINAL not in data["copy_text"]
+
+
+def test_compare_cli_fails_closed_without_opt_in(monkeypatch):
+    from backend import compare_qa
+
+    monkeypatch.setattr("sys.argv", ["backend.compare_qa", "--li", "test.jsonl"])
+    monkeypatch.setattr(compare_qa, "compare", lambda *args: pytest.fail("不应运行联调"))
+    with pytest.raises(SystemExit) as exc:
+        compare_qa.main()
     assert exc.value.code == 2

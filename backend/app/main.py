@@ -14,6 +14,7 @@ from .knowledge.chunking import PIPELINE, VECTOR_REVISION
 from .knowledge.schemas import KnowledgeError
 from .knowledge.store import load_current
 from .models import ModelClient
+from .schemas import Variant
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,7 @@ def create_app(
     env_file: Path | None = ENV_FILE,
     knowledge_root: Path = KNOWLEDGE_ROOT,
     trace_path: Path = ENV_FILE.parent / "runtime" / "traces.sqlite3",
+    variant: Variant = "A1",
     client_factory: Callable[[Settings], ModelClient] = ModelClient,
 ) -> FastAPI:
     @asynccontextmanager
@@ -30,6 +32,7 @@ def create_app(
         app.state.snapshot = None
         app.state.client = None
         app.state.trace_path = trace_path
+        app.state.variant = variant
         app.state.limits = Limits()
         try:
             settings = load_settings(env_file)

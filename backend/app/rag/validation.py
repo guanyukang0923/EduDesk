@@ -1,4 +1,4 @@
-"""无网络的证据核验。通用路径只允许完整原文，业务推断由独立的可选标注处理。"""
+"""无网络的证据核验。先核对证据是否可用，可选标注仅对覆盖的规则做额外验证。"""
 
 import re
 from dataclasses import dataclass
@@ -7,7 +7,7 @@ from typing import Protocol
 from ..knowledge.chunking import tokenize
 from ..knowledge.store import Snapshot
 from ..models import ModelError, ModelResult
-from ..schemas import Choice, Gap
+from ..schemas import Choice, Claim, Gap
 from .evidence import Book, Evidence
 from .policies import check_policy
 
@@ -20,6 +20,8 @@ class Decision:
     template: str = ""
     gap: Gap = "none"
     policy: bool = False
+    claims: tuple[Claim, ...] = ()
+    fallback: str | None = None
 
 
 class SemanticReviewer(Protocol):
@@ -133,7 +135,11 @@ def validate(snapshot: Snapshot, book: Book, question: str, choice: Choice) -> D
     if policy is not None:
         index = {r.location: r for r in book.rows.values()}
         rows = tuple(index[location] for location in policy.lines)
-        return Decision(target, policy.reason, rows, policy.text, policy=True)
+        claims = tuple(
+            Claim(text=sentence, refs=[index[location].id], mode="policy")
+            for sentence, location in policy.clauses
+        )
+        return Decision(target, policy.reason, rows, policy.text, policy=True, claims=claims)
     if choice.kind == "combine" and len(set(choice.refs)) < 2:
         return Decision(target, "incomplete_chain", gap="rule")
     selected = tuple(book.rows[k] for k in choice.refs)

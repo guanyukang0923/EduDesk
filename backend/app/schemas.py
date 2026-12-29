@@ -1,4 +1,4 @@
-"""模型只有选择权。公开答案与模型返回结构分离，模型不能写话术或来源。"""
+"""A0 只选证据，A1 提议带引用的逐项草稿。正式话术及来源只能由后端发布。"""
 
 from typing import Annotated, Literal
 
@@ -13,16 +13,27 @@ class Ask(Contract):
     question: str = Field(min_length=1, max_length=1000, strict=True)
 
 
+type Variant = Literal["A0", "A1"]
+type Ref = Annotated[str, Field(pattern=r"^E[1-9]\d{0,3}$")]
 type Kind = Literal["direct", "steps", "combine", "unknown", "conflict", "account", "clarify"]
 type Gap = Literal[
-    "none", "condition", "rule", "value", "exception", "operation", "device", "role", "symptom"
+    "none",
+    "condition",
+    "rule",
+    "value",
+    "limit",
+    "exception",
+    "operation",
+    "device",
+    "role",
+    "symptom",
 ]
 
 
 class Choice(Contract):
     target: int = Field(ge=1, strict=True)
     kind: Kind
-    refs: list[Annotated[str, Field(pattern=r"^E[1-9]\d{0,3}$")]] = Field(max_length=32)
+    refs: list[Ref] = Field(max_length=32)
     gap: Gap
 
     @model_validator(mode="after")
@@ -37,6 +48,44 @@ class Choice(Contract):
 
 class Plan(Contract):
     choices: list[Choice] = Field(min_length=1, max_length=32)
+
+
+class DraftClaim(Contract):
+    text: str = Field(min_length=1, max_length=600, repr=False)
+    refs: list[Ref] = Field(min_length=1, max_length=8)
+
+
+class Draft(Contract):
+    target: int = Field(ge=1, strict=True)
+    kind: Kind
+    claims: list[DraftClaim] = Field(max_length=16)
+    gap: Gap
+    guide_refs: list[Ref] = Field(default_factory=list, max_length=2)
+
+    def selection(self) -> Choice:
+        return Choice(
+            target=self.target,
+            kind=self.kind,
+            gap=self.gap,
+            refs=list(dict.fromkeys(ref for claim in self.claims for ref in claim.refs)),
+        )
+
+    @model_validator(mode="after")
+    def enforce_shape(self):
+        self.selection()
+        if self.guide_refs and self.kind != "account":
+            raise ValueError("只有个案可以另附自查入口")
+        return self
+
+
+class DraftPlan(Contract):
+    choices: list[Draft] = Field(min_length=1, max_length=32)
+
+
+class Claim(Contract):
+    text: str
+    refs: list[Ref] = Field(min_length=1)
+    mode: Literal["draft", "original", "policy", "guide"]
 
 
 class Source(Contract):
@@ -55,9 +104,12 @@ class Part(Contract):
     reason_code: str
     text: str
     refs: list[str] = Field(default_factory=list)
+    claims: list[Claim] = Field(default_factory=list)
 
 
 class Diagnostics(Contract):
+    variant: Variant = "A0"
+    fallback_count: int = 0
     elapsed_ms: int = 0
     retrieval_rounds: int = 0
     embedding_calls: int = 0

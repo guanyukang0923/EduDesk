@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
 from .models import ModelError
-from .rag.pipeline import PROMPT_VERSION, answer, elapsed
+from .rag.pipeline import PROMPTS, answer, elapsed
 from .schemas import Ask, Diagnostics, Reply
 from .traces import Trace
 
@@ -66,9 +66,9 @@ async def ask(body: Ask, request: Request, response: Response) -> Reply:
         snapshot.manifest.kb_version if snapshot else None,
         settings.llm_model if settings else "",
         settings.embedding_model if settings else "",
-        PROMPT_VERSION,
+        PROMPTS[state.variant],
     )
-    stats = Diagnostics()
+    stats = Diagnostics(variant=state.variant)
     failure = None
     try:
         if not snapshot or not state.client:
@@ -77,7 +77,9 @@ async def ask(body: Ask, request: Request, response: Response) -> Reply:
             raise ModelError("rate_limited")
         try:
             async with asyncio.timeout(30):
-                reply = await answer(body.question, snapshot, state.client, trace, stats)
+                reply = await answer(
+                    body.question, snapshot, state.client, trace, stats, variant=state.variant
+                )
         finally:
             state.limits.active -= 1
     except TimeoutError:

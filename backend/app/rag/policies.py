@@ -15,6 +15,7 @@ class PolicyDecision:
     reason: str
     lines: tuple[Line, ...] = ()
     text: str = ""
+    clauses: tuple[tuple[str, Line], ...] = ()
 
 
 _MISSING = PolicyDecision("missing_evidence")
@@ -90,10 +91,12 @@ def _answer(
     if decision.reason != "ok":
         return decision
     # 仅对已证明的身份权限套用限定义务的话术。授予身份及例外完整保留原句。
-    sentences = []
+    sentences = {}
     for fact in selected:
+        section = sections[fact.section_id]
+        location = (fact.section_id, section.source_lines[fact.body_line - 1])
         if fact is grant or fact.condition != _BY_ROLE:
-            sentences.append(sections[fact.section_id].lines[fact.body_line - 1])
+            sentences[section.lines[fact.body_line - 1]] = location
             continue
         if fact.value == "允许":
             clause = f"{fact.subject}可以{fact.relation}{fact.object}"
@@ -101,8 +104,8 @@ def _answer(
             clause = f"仅凭{fact.subject}身份不会获得{fact.object}的{fact.relation}权限"
         else:
             clause = f"{fact.subject}不得{fact.relation}{fact.object}"
-        sentences.append(f"对于{fact.scope}，{clause}。")
-    return PolicyDecision("ok", decision.lines, "".join(dict.fromkeys(sentences)))
+        sentences[f"对于{fact.scope}，{clause}。"] = location
+    return PolicyDecision("ok", decision.lines, "".join(sentences), tuple(sentences.items()))
 
 
 def check_policy(snapshot: Snapshot, question: str, available: set[Line]) -> PolicyDecision | None:

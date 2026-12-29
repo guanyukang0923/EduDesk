@@ -59,7 +59,7 @@ def main() -> int:
     parser.add_argument("--live", action="store_true", required=True, help="调用真实模型，可能计费")
     parser.parse_args()
     passed = 0
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(variant="A0")) as client:
         if client.get("/readyz").status_code != 200:
             print("配置或知识包未就绪，未发起问答。")
             return 1
