@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 
 class Contract(BaseModel):
@@ -13,7 +13,7 @@ class Ask(Contract):
     question: str = Field(min_length=1, max_length=1000, strict=True)
 
 
-type Variant = Literal["A0", "A1", "A2"]
+type Variant = Literal["A0", "A1", "A2", "A3"]
 type Ref = Annotated[str, Field(pattern=r"^E[1-9]\d{0,3}$")]
 type Kind = Literal["direct", "steps", "combine", "unknown", "conflict", "account", "clarify"]
 type Gap = Literal[
@@ -118,6 +118,8 @@ class Source(Contract):
 
 
 class Part(Contract):
+    # 仅供同一次请求内撤回子问后重新组装复制文本，保持 API 响应不变。
+    _copy_prefix: str = PrivateAttr(default="")
     target: int
     status: Literal["answered", "unknown", "clarify"]
     reason_code: str
@@ -134,6 +136,8 @@ type EditIssue = Literal[
     "sentence_order",
     "missing_protected_sentence",
     "qualification",
+    "number_changed",
+    "unsupported_wording",
 ]
 
 

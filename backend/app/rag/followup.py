@@ -24,13 +24,21 @@ def _checked(
     scopes: dict[int, str],
     choices: dict[int, Choice | Draft],
     as_of: date,
+    *,
+    natural: bool,
 ) -> tuple[dict[int, Decision], list[GapRequest]]:
     results, gaps = {}, []
     for i, choice in choices.items():
         if not isinstance(choice, Draft):
             raise ModelError("invalid_generation")
         item, gap = diagnose(
-            snapshot, book, scopes[i], choice, multiple=len(scopes) > 1, as_of=as_of
+            snapshot,
+            book,
+            scopes[i],
+            choice,
+            multiple=len(scopes) > 1,
+            as_of=as_of,
+            natural=natural,
         )
         results[i] = item
         if gap:
@@ -98,7 +106,15 @@ async def _reselect(
         refs = set(proposal.selection().refs)
         if not (refs | set(proposal.guide_refs)).issubset(view.rows):
             continue
-        verified, _ = diagnose(snapshot, merged, scopes[i], proposal, multiple=False, as_of=as_of)
+        verified, _ = diagnose(
+            snapshot,
+            merged,
+            scopes[i],
+            proposal,
+            multiple=False,
+            as_of=as_of,
+            natural=stats.variant == "A3",
+        )
         # 不能拿另一个子问的增量，或只拿首轮已判不足的旧证据，升级为可回答。
         if verified.reason == "ok" and (
             not refs.intersection(added)
@@ -123,7 +139,8 @@ async def resolve(
     trace: Trace,
 ) -> tuple[dict[int, Decision], Book]:
     before = perf_counter()
-    initial, gaps = _checked(snapshot, book, scopes, choices, as_of)
+    natural = stats.variant == "A3"
+    initial, gaps = _checked(snapshot, book, scopes, choices, as_of, natural=natural)
     plan = plan_supplement(snapshot, book, gaps, pool=pool, scopes=scopes, as_of=as_of)
     trace.stage(
         "diagnosis",
@@ -178,7 +195,7 @@ async def resolve(
 
         merged = extra.book
         # 重查所有原有判断，避免新增的冲突或限制被首轮已通过的答案跳过。
-        final, _ = _checked(snapshot, merged, scopes, choices, as_of)
+        final, _ = _checked(snapshot, merged, scopes, choices, as_of, natural=natural)
         views = _views(extra, gaps, plan, choices, needs_model)
         if views:
             trace.stage(

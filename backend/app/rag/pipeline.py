@@ -67,7 +67,7 @@ async def answer(
                 i: scoped_question(targets if variant != "A0" else search, i) for i in choices
             }
             start = perf_counter()
-            if variant == "A2":
+            if variant in {"A2", "A3"}:
                 resolved, book = await resolve(
                     snapshot,
                     client,
@@ -109,7 +109,7 @@ async def answer(
                     for d in decisions.values()
                 ],
             )
-            if reviewer is not None and variant != "A2":
+            if reviewer is not None and variant in {"A0", "A1"}:
                 accepted = tuple(d for d in decisions.values() if d.rows and d.reason == "ok")
                 if accepted:
                     start = perf_counter()

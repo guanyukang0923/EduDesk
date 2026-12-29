@@ -136,7 +136,14 @@ def _platform_child(
 
 
 def diagnose(
-    snapshot: Snapshot, book: Book, question: str, draft: Draft, *, multiple: bool, as_of: date
+    snapshot: Snapshot,
+    book: Book,
+    question: str,
+    draft: Draft,
+    *,
+    multiple: bool,
+    as_of: date,
+    natural: bool = False,
 ) -> tuple[Decision, GapRequest | None]:
     """明确个案、冲突与澄清优先停止。规则检查独立于模型自报的充分性。"""
     if any(k not in book.rows for k in (*draft.selection().refs, *draft.guide_refs)):
@@ -161,7 +168,7 @@ def diagnose(
             )
         return decision, None
 
-    decision = assess(snapshot, allowed, question, draft, policy_checked=True)
+    decision = assess(snapshot, allowed, question, draft, policy_checked=True, natural=natural)
     if decision.reason == "ok":
         link = role_link(snapshot, question, decision.rows)
         if link and not link.covered(decision.rows):

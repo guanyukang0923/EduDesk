@@ -9,6 +9,7 @@ from ..knowledge.store import Snapshot
 from ..models import ModelError
 from ..schemas import Claim, Draft, EditIssue, FallbackDetail, SearchDraft
 from .evidence import Book, Evidence
+from .natural import natural_wording
 from .notices import notice
 from .questions import clearly_personal
 from .validation import Decision, validate
@@ -187,7 +188,13 @@ def _needs_operation(question: str, evidence: Decision, terms: tuple[str, ...]) 
 
 
 def assess(
-    snapshot: Snapshot, book: Book, question: str, draft: Draft, *, policy_checked: bool = False
+    snapshot: Snapshot,
+    book: Book,
+    question: str,
+    draft: Draft,
+    *,
+    policy_checked: bool = False,
+    natural: bool = False,
 ) -> Decision:
     choice = draft.selection()
     if any(ref not in book.rows for ref in (*choice.refs, *draft.guide_refs)):
@@ -228,7 +235,13 @@ def assess(
         return replace(
             evidence,
             notice=notice(
-                question, draft.topic, draft.gap, book, snapshot.manifest.terms, account=False
+                question,
+                draft.topic,
+                draft.gap,
+                book,
+                snapshot.manifest.terms,
+                account=False,
+                natural=natural,
             ),
         )
     if evidence.reason != "ok":
@@ -263,4 +276,8 @@ def assess(
         if scope and any(k not in {r.id for r in evidence.rows} for k in scope):
             rows = {**scope, **{r.id: r for r in evidence.rows}}
             evidence = replace(evidence, rows=tuple(rows.values()))
+        if natural:
+            # 问操作时保留显式资格前提。仅询问规则或结果时允许省略无关操作背景。
+            needed = tuple(scope) if draft.kind == "steps" or _METHOD.search(question) else ()
+            return natural_wording(evidence, draft, required=needed)
     return _wording(evidence, draft, question)

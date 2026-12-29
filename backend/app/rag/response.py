@@ -62,19 +62,22 @@ def _covered(short: list[ClaimKey], long: list[ClaimKey]) -> bool:
     return all(key in cursor for key in short)
 
 
-def _copy_a1(items: list[Decision], parts: list[Part]) -> str:
+def _prefix(item: Decision, multiple: bool) -> str:
+    if not multiple or item.notice or item.reason == "clarify" or item.gap == "limit":
+        return ""
+    if item.gap == "value":
+        return "至于您问的具体数值，"
+    return f"关于第 {item.target} 个问题，"
+
+
+def _copy_a1(parts: list[Part]) -> str:
     """仅合并相邻、同文同源且一方完整覆盖另一方的答复。保留有序操作和独立提示。"""
     lines = []
     start = 0
     while start < len(parts):
-        item, part = items[start], parts[start]
+        part = parts[start]
         if part.status != "answered":
-            text = part.text
-            if len(parts) > 1 and not item.notice and item.reason != "clarify":
-                if item.gap == "value":
-                    text = "至于您问的具体数值，" + text
-                elif item.gap != "limit":
-                    text = f"关于第 {part.target} 个问题，" + text
+            text = part._copy_prefix + part.text
             if text in lines:
                 text = f"关于第 {part.target} 个问题，" + part.text
             lines.append(text)
@@ -134,6 +137,8 @@ def render(request_id: str, version: str, items: list[Decision], diagnostics: Di
                 original=row.raw,
             )
         if natural:
+            if part.status != "answered":
+                part._copy_prefix = _prefix(item, len(parts) > 1)
             continue
         if part.status == "answered":
             for line in part.text.splitlines():
@@ -145,7 +150,21 @@ def render(request_id: str, version: str, items: list[Decision], diagnostics: Di
                 prefix = f"关于第 {part.target} 个问题，"
             lines[prefix + part.text] = None
 
-    copy_text = _copy_a1(items, parts) if natural else "\n".join(lines)
+    copy_text = _copy_a1(parts) if natural else "\n".join(lines)
+    status, reason = _summary(parts)
+    return Reply(
+        request_id=request_id,
+        kb_version=version,
+        status=status,
+        reason_code=reason,
+        parts=parts,
+        sources=list(sources.values()),
+        copy_text=copy_text,
+        diagnostics=diagnostics,
+    )
+
+
+def _summary(parts: list[Part]) -> tuple[str, str]:
     statuses = {p.status for p in parts}
     if len(statuses) == 1:
         status = parts[0].status
@@ -154,13 +173,24 @@ def render(request_id: str, version: str, items: list[Decision], diagnostics: Di
     else:
         status = "clarify" if "clarify" in statuses else "unknown"
     reasons = {p.reason_code for p in parts}
-    return Reply(
-        request_id=request_id,
-        kb_version=version,
-        status=status,
-        reason_code=parts[0].reason_code if len(reasons) == 1 else "mixed",
-        parts=parts,
-        sources=list(sources.values()),
-        copy_text=copy_text,
-        diagnostics=diagnostics,
-    )
+    return status, parts[0].reason_code if len(reasons) == 1 else "mixed"
+
+
+def reject_targets(candidate: Reply, rejected: set[int]) -> Reply:
+    """离线审核仅能撤回整个子问。复用已核准话术，重新归并共享结论与引用。"""
+    result = candidate.model_copy(deep=True)
+    if not rejected:
+        return result
+    for index, part in enumerate(result.parts):
+        if part.target in rejected:
+            decision = Decision(part.target, "review_rejected")
+            result.parts[index] = _part(decision, natural=True)
+            result.parts[index]._copy_prefix = _prefix(decision, len(result.parts) > 1)
+        else:
+            for claim in part.claims:
+                claim.shared_targets.clear()
+    kept = {ref for part in result.parts for claim in part.claims for ref in claim.refs}
+    result.sources = [source for source in result.sources if source.id in kept]
+    result.copy_text = _copy_a1(result.parts)
+    result.status, result.reason_code = _summary(result.parts)
+    return result

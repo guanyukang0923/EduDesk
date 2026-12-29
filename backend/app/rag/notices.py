@@ -64,11 +64,21 @@ def _subject(question: str, topic: str | None, book: Book, terms: tuple[str, ...
 
 
 def notice(
-    question: str, topic: str | None, gap: Gap, book: Book, terms: tuple[str, ...], *, account: bool
+    question: str,
+    topic: str | None,
+    gap: Gap,
+    book: Book,
+    terms: tuple[str, ...],
+    *,
+    account: bool,
+    natural: bool = False,
 ) -> str:
     q = redact(question)
     subject = _subject(q, topic, book, terms)
     if not subject:
+        # 省略主语的时长追问仅回显已识别的动作，不猜测上一问的业务对象。
+        if natural and not account and (duration := _DURATION.search(q)):
+            return f"具体能{duration[1]}多久，目前还不知道，需要进一步核实。"
         return ""
     if account:
         title = _TITLE.match(q)
