@@ -1,25 +1,36 @@
 """启动时一次性加载知识快照。探针不调用模型或其他外部服务。"""
 
 import logging
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Response
+from fastapi.exceptions import RequestValidationError
 
-from .config import ENV_FILE, KNOWLEDGE_ROOT, ConfigurationError, load_settings
+from .api import Limits, invalid_request, router
+from .config import ENV_FILE, KNOWLEDGE_ROOT, ConfigurationError, Settings, load_settings
 from .knowledge.chunking import PIPELINE, VECTOR_REVISION
 from .knowledge.schemas import KnowledgeError
 from .knowledge.store import load_current
+from .models import ModelClient
 
 logger = logging.getLogger(__name__)
 
 
 def create_app(
-    *, env_file: Path | None = ENV_FILE, knowledge_root: Path = KNOWLEDGE_ROOT
+    *,
+    env_file: Path | None = ENV_FILE,
+    knowledge_root: Path = KNOWLEDGE_ROOT,
+    trace_path: Path = ENV_FILE.parent / "runtime" / "traces.sqlite3",
+    client_factory: Callable[[Settings], ModelClient] = ModelClient,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.snapshot = None
+        app.state.client = None
+        app.state.trace_path = trace_path
+        app.state.limits = Limits()
         try:
             settings = load_settings(env_file)
             app.state.settings = settings
@@ -33,15 +44,23 @@ def create_app(
                 or snapshot.manifest.pipeline != PIPELINE
             ):
                 raise KnowledgeError("索引版本与服务不匹配，请重建")
+            app.state.client = client_factory(settings)
             app.state.snapshot = snapshot
         except ConfigurationError as exc:
             logger.warning("%s", exc)
             app.state.settings = None
         except KnowledgeError:
             logger.warning("知识库未就绪，请检查发布包、模型配置与版本")
-        yield
+        try:
+            yield
+        finally:
+            if app.state.client:
+                await app.state.client.close()
 
     app = FastAPI(title="EduDesk", lifespan=lifespan)
+
+    app.include_router(router)
+    app.add_exception_handler(RequestValidationError, invalid_request)
 
     @app.get("/healthz")
     def health() -> dict[str, str]:

@@ -2,7 +2,7 @@
 
 为虚构的在线教学产品「云课台」设计的客服内部工具。目标是让客服查规则和操作步骤、核对原文、复制回复。有依据才答，缺少依据时明确说“不知道”。不接入真实账号、订单或权限系统。
 
-**当前进度 · 第二阶段**　FastAPI 已能加载版本化知识包，支持多级文档解析、可选事实复核、增量向量化和受限上下文展开。当前提供健康检查与离线检索验证。问答 API 和前端工作台尚未实现。参见[第一阶段模型验证](docs/phase-1.md)和[第二阶段维护与实测](docs/phase-2.md)。
+**当前进度 · 第三阶段**　已实现知识构建、单轮问答、原文定位、可复制回复和 SQLite 追踪。普通文档无需事实表。生成模型只选择原文，知识不足时明确答“不知道”。主动补查、独立模型审核和前端工作台尚未启用。参见[单轮问答与实测](docs/phase-3.md)、[索引维护](docs/phase-2.md)和[模型验证](docs/phase-1.md)。
 
 ## 本地运行
 
@@ -47,6 +47,18 @@ Git 不跟踪本地生成的 `artifacts/knowledge/`。已有知识包时可直�
 
 打开 [存活检查](http://127.0.0.1:8000/healthz) 或 [就绪检查](http://127.0.0.1:8000/readyz)。服务启动与探针不会调用模型。配置或知识包缺失、损坏、模型与索引不匹配时，`/healthz` 返回 200，`/readyz` 返回 503。就绪后两者均返回 200。修改配置或切换快照后重启服务。就绪检查无法判断远端权限或余额。
 
+## 调用单轮问答
+
+服务就绪后打开 [API 文档](http://127.0.0.1:8000/docs)，或在另一终端执行下面的命令。知识问题会发送给已配置的百炼模型，可能产生费用。演示仅使用模拟问题，不要输入真实客户信息。
+
+```bash
+curl --request POST http://127.0.0.1:8000/api/v1/ask \
+  --header 'Content-Type: application/json' \
+  --data '{"question":"专业版支持分组讨论吗？每个小组最多可以安排几名学生？"}'
+```
+
+查看 `parts` 各项结论和 `sources` 中同编号的原文，复制回复用 `copy_text`。本地 `runtime/traces.sqlite3` 按 `request_id` 查排名、耗时与用量。错误回复不可复制。详见[接口、诊断与验证样例](docs/phase-3.md)。
+
 ## 测试与模型验证
 
 日常开发运行以下离线检查。测试使用临时配置和模拟 HTTP 响应，不需要真实密钥。
@@ -66,6 +78,8 @@ Git 不跟踪本地生成的 `artifacts/knowledge/`。已有知识包时可直�
 .venv/bin/python -m backend.check_models --live embedding
 .venv/bin/python -m backend.check_models --live all
 ```
+
+单轮问答实测命令为 `.venv/bin/python -m backend.check_qa --live`。它经本地 FastAPI TestClient 顺序发送十道固定模拟题，向量与生成均使用真实服务，遇到 HTTP 错误立即停止。运行前请确认已有知识包、额度及预算。日常 pytest 不触发这些请求。
 
 ## 代码与设计
 
