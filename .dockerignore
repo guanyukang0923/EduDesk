@@ -1,24 +1,3 @@
-.git
-**/.git
-.env
-.env.*
-**/.env
-**/.env.*
-**/.secrets
-**/*.pem
-**/*.key
-**/*.p12
-**/*.db
-**/*.db-*
-**/*.sqlite*
-**/uploads
-**/*.log
-**/.venv
-**/__pycache__
-**/.pytest_cache
-**/.ruff_cache
-**/node_modules
-**/runtime
-**/build
-**/*.egg-info
-**/.DS_Store
+# Only build a directory produced by python -m backend.export_space.
+# Its allowlist is appended below at export time. Never send the source tree.
+**
