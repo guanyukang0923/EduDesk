@@ -4,6 +4,7 @@ import re
 from dataclasses import replace
 from unicodedata import normalize
 
+from ..knowledge.chunking import tokenize
 from ..knowledge.store import Snapshot
 from ..models import ModelError
 from ..schemas import Claim, Draft, EditIssue, FallbackDetail
@@ -166,6 +167,25 @@ def _wording(decision: Decision, draft: Draft, question: str) -> Decision:
     )
 
 
+_INDIRECT = re.compile(r"刚才|刚刚|上一步|(?:这|那)(?:个|次|一)?(?:步|操作|按钮|功能|选项)")
+_AUDIO = re.compile(r"声音|音量|静音|有声|无声|没声|听|外放|收音|麦克风|话筒|耳机|扬声器")
+
+
+def _needs_operation(question: str, evidence: Decision, terms: tuple[str, ...]) -> bool:
+    """对省略操作对象的指代问句做反证检查。词面重合本身不能授予回答资格。"""
+    if not _INDIRECT.search(question) or evidence.policy or evidence.reason != "ok":
+        return False
+    words = {
+        w
+        for w in tokenize(question, terms)
+        if len(w) > 1
+        and not _INDIRECT.search(w)
+        and w
+        not in {"操作", "按钮", "功能", "确认", "点击", "怎么", "如何", "页面", "这个", "那个"}
+    }
+    return not any(word in row.text.casefold() for word in words for row in evidence.rows)
+
+
 def assess(snapshot: Snapshot, book: Book, question: str, draft: Draft) -> Decision:
     choice = draft.selection()
     if any(ref not in book.rows for ref in (*choice.refs, *draft.guide_refs)):
@@ -173,6 +193,11 @@ def assess(snapshot: Snapshot, book: Book, question: str, draft: Draft) -> Decis
     if choice.kind == "account" or clearly_personal(question):
         return _guide(question, draft, book, snapshot.manifest.terms)
     evidence = validate(snapshot, book, question, choice, cautions=bool(_METHOD.search(question)))
+    if evidence.reason == "clarify" and evidence.gap == "symptom" and not _AUDIO.search(question):
+        # 模型把通用故障标作 symptom 时，不向没有提及音频的用户追问听音方向。
+        return replace(evidence, gap="operation")
+    if _needs_operation(question, evidence, snapshot.manifest.terms):
+        return Decision(draft.target, "clarify", gap="operation")
     if evidence.reason in {
         "missing_evidence",
         "missing_value",

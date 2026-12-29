@@ -237,3 +237,30 @@ async def test_disjoint_scopes_and_unsafe_drafts_are_not_laundered_by_sharing(li
     assert reply.status == "partial" and "不知道" in reply.copy_text
     assert not reply.parts[1].claims and "18 天" not in reply.copy_text
     assert not reply.parts[0].claims[0].shared_targets
+
+
+@pytest.mark.anyio
+async def test_indirect_operation_needs_an_object_before_publishing_a_tutorial(library):
+    evidence = book(library, "请点击「销毁」并确认。")
+    draft = proposal(("E1", "请点击「销毁」并确认。"))
+    unclear = show(assess(library, evidence, "刚刚按了确认，怎么改回去？", draft))
+    assert unclear.status == "clarify" and not unclear.sources
+    assert "销毁" not in unclear.copy_text
+    explicit = show(assess(library, evidence, "销毁这个操作如何确认？", draft))
+    assert explicit.status == "answered" and explicit.sources
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("这个功能没反应了，能帮我看看吗？", "页面"),
+        ("对方听不清，能帮我看看吗？", "听不见"),
+    ],
+)
+async def test_clarification_does_not_assume_audio(library, question, expected):
+    evidence = book(library, "请先检查声音。")
+    draft = Draft(target=1, kind="clarify", gap="symptom", claims=[])
+    result = show(assess(library, evidence, question, draft))
+    assert result.status == "clarify" and expected in result.copy_text
+    assert not result.sources
